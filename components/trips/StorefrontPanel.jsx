@@ -27,6 +27,7 @@ export default function StorefrontPanel({ trip, isKh = false }) {
   const [syaratKetentuan, setSyaratKetentuan] = useState(trip.syarat_ketentuan || '');
   const [templates, setTemplates] = useState([]);
   const [applying, setApplying] = useState(false);
+  const [tplSearch, setTplSearch] = useState('');
 
   const [itin, setItin] = useState(
     Array.isArray(trip.itinerary) && trip.itinerary.length
@@ -184,10 +185,19 @@ export default function StorefrontPanel({ trip, isKh = false }) {
         <div className="rounded-lg bg-indigo-50 border border-indigo-200 p-3">
           <span className="text-xs font-bold text-indigo-800">⚡ Pakai Template dari Trip Lain</span>
           <p className="text-[11px] text-indigo-600 mb-1">Pilih paket yang sudah ada (mis. West Europe) → itinerary, foto, deskripsi, highlight, termasuk/tidak, visa & S&K terisi otomatis. Tinggal edit lalu Simpan. (Harga & DP tetap dari trip ini.)</p>
-          <select value="" disabled={applying} onChange={(e) => { applyTemplate(e.target.value); e.target.value = ''; }} className={inp + ' bg-white'}>
-            <option value="">{applying ? 'Menerapkan…' : '— Pilih trip sebagai template —'}</option>
-            {templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.kode_trip ? ` (${t.kode_trip})` : ''}</option>)}
-          </select>
+          {(() => {
+            const q = tplSearch.trim().toLowerCase();
+            const filtered = q ? templates.filter((t) => `${t.name || ''} ${t.kode_trip || ''}`.toLowerCase().includes(q)) : templates;
+            return (<>
+              <input type="search" value={tplSearch} onChange={(e) => setTplSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                placeholder="🔍 Cari template (nama / kode trip)…" className={inp + ' bg-white mb-1.5'} />
+              <select value="" disabled={applying} onChange={(e) => { applyTemplate(e.target.value); e.target.value = ''; }} className={inp + ' bg-white'}>
+                <option value="">{applying ? 'Menerapkan…' : (q ? `— ${filtered.length} template cocok —` : '— Pilih trip sebagai template —')}</option>
+                {filtered.map((t) => <option key={t.id} value={t.id}>{t.name}{t.kode_trip ? ` (${t.kode_trip})` : ''}</option>)}
+              </select>
+            </>);
+          })()}
         </div>
 
         <div>

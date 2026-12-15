@@ -15,7 +15,7 @@ export default async function RealCashflowGroupPage() {
     supabase.from('trips').select('id, kode_trip, name, status, departure').order('departure', { ascending: false, nullsFirst: false }),
     fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, price_paid')),
     fetchAll(() => supabase.from('participant_payments').select('passenger_id, amount')),
-    fetchAll(() => supabase.from('trip_finance_items').select('trip_id, item_type, total_amount, payment_status')),
+    fetchAll(() => supabase.from('trip_finance_items').select('trip_id, item_type, total_amount, dp_paid, payment_status')),
     fetchAll(() => supabase.from('accounting_entries').select('trip_id, type, amount')),
   ]);
 
@@ -39,7 +39,7 @@ export default async function RealCashflowGroupPage() {
       proyIncome: 0,    // Finance proyeksi income
       proyHpp: 0,       // Finance proyeksi HPP
       realIn: 0,        // Real cash in (from payments)
-      realOut: 0,       // Real cash out (HPP lunas + accounting out)
+      realOut: 0,       // Real cash out (HPP dibayar: dp_paid / lunas + accounting out)
       realIncomeExpected: 0,  // Sum of trip_passengers.price_paid
       paxCount: 0,
     };
@@ -53,13 +53,17 @@ export default async function RealCashflowGroupPage() {
     byTrip[p.trip_id].realIn += paidByPassenger[p.id] || 0;
   }
 
-  // Finance items: proyeksi income + proyeksi hpp + real out (hpp lunas)
+  // Finance items: proyeksi income + proyeksi hpp + real out (hpp dp_paid / lunas)
   for (const it of finItems) {
     if (!byTrip[it.trip_id]) continue;
     if (it.item_type === 'income') byTrip[it.trip_id].proyIncome += it.total_amount || 0;
     if (it.item_type === 'hpp') {
       byTrip[it.trip_id].proyHpp += it.total_amount || 0;
-      if (it.payment_status === 'lunas') byTrip[it.trip_id].realOut += it.total_amount || 0;
+      // Yang SUDAH dibayar ke vendor (DP maupun lunas) = cash out real.
+      // Sama dengan logika hppPaidAmount di halaman detail /accounting/groups/[tripId].
+      const paid = Number(it.dp_paid) || 0;
+      if (paid > 0) byTrip[it.trip_id].realOut += paid;
+      else if (it.payment_status === 'lunas') byTrip[it.trip_id].realOut += Number(it.total_amount) || 0;
     }
   }
 
@@ -87,7 +91,7 @@ export default async function RealCashflowGroupPage() {
       <div>
         <Link href="/accounting" className="text-sm text-brand-600 font-medium hover:underline">← Accounting</Link>
         <h1 className="mt-2 text-3xl font-bold text-brand-700">Real Cashflow per Group</h1>
-        <p className="mt-1 text-slate-600">Angka real cashflow per trip — dari payment peserta + HPP lunas. Bandingkan dengan proyeksi di Finance.</p>
+        <p className="mt-1 text-slate-600">Angka real cashflow per trip — dari payment peserta + HPP yang sudah dibayar (DP/lunas). Bandingkan dengan proyeksi di Finance.</p>
       </div>
 
       {/* Grand totals */}
