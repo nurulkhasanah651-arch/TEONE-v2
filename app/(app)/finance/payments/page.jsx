@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import PaymentChecklistTable from '@/components/finance/PaymentChecklistTable';
+import PaymentReminderPanel from '@/components/finance/PaymentReminderPanel';
 import { expectedPerPassenger } from '@/lib/utils/price-breakdown';
 import { currentBrandCode } from '@/lib/supabase/service-env';
 import { getPicScope, filterTripsForPic } from '@/lib/auth/pic-scope';
@@ -136,6 +137,9 @@ export default async function PaymentsListPage() {
           buttonSize="md"
         />
       </div>
+
+      {/* Reminder pembayaran (bisa di-close; muncul lagi kalau ada tagihan baru) */}
+      <PaymentReminderPanel />
 
       {/* R194b: filter + table — client component */}
       <PaymentChecklistTable trips={sorted} />
