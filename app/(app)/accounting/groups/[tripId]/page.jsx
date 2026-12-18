@@ -10,6 +10,7 @@ import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { statusCfg } from '@/lib/utils/trip-status';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import HPPDocumentBar from '@/components/finance/HPPDocumentBar';
+import { computeTransferRefunds } from '@/lib/utils/transfer-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,11 +53,52 @@ export default async function GroupCashflowDetailPage({ params }) {
       const { data } = await supabase.from('participant_payments')
         .select('*')
         .in('passenger_id', allPaxIds);
-      payments = (data || []).filter((p) => p.is_transferred !== true);
+      // Peserta yg PINDAH TRIP: dana yg sudah masuk tetap tercatat di trip ini (diperlakukan spt refund),
+      // jadi payment is_transferred milik peserta 'transferred' TIDAK dibuang.
+      const transferredIds = new Set(allPassengers.filter((p) => p.transfer_status === 'transferred').map((p) => String(p.id)));
+      payments = (data || []).filter((p) => p.is_transferred !== true || transferredIds.has(String(p.passenger_id)));
     } catch (e) {
       payments = [];
     }
   }
+
+  // === PINDAH TRIP = REFUND ===
+  // Dana yg dialihkan ke trip tujuan = Cash Out "Refund Peserta"; sisanya = dana hangus/admin fee.
+  const transferredPax = allPassengers.filter((p) => p.transfer_status === 'transferred');
+  let transferRefundMap = {};
+  let transferTripMap = {};
+  if (transferredPax.length > 0) {
+    const newPaxIds = transferredPax.map((p) => p.transferred_to_passenger_id).filter(Boolean);
+    const toTripIds = [...new Set(transferredPax.map((p) => p.transferred_to_trip_id).filter(Boolean))];
+    let newPays = [];
+    try {
+      if (newPaxIds.length) {
+        const { data } = await supabase.from('participant_payments')
+          .select('passenger_id, amount, type, notes, is_transferred').in('passenger_id', newPaxIds);
+        newPays = data || [];
+      }
+      if (toTripIds.length) {
+        const { data } = await supabase.from('trips').select('id, kode_trip, name').in('id', toTripIds);
+        transferTripMap = Object.fromEntries((data || []).map((t) => [String(t.id), t]));
+      }
+    } catch (e) {}
+    const ownPays = payments.filter((p) => transferredPax.some((x) => String(x.id) === String(p.passenger_id)));
+    transferRefundMap = computeTransferRefunds(transferredPax, [...ownPays, ...newPays]);
+  }
+  const tripLabel = (id) => {
+    const t = transferTripMap[String(id)];
+    return t ? (t.kode_trip || t.name) : (id ? `trip #${id}` : 'trip lain');
+  };
+  const transferRefundRows = transferredPax
+    .map((p) => {
+      const r = transferRefundMap[p.id];
+      if (!r || r.masuk <= 0) return null;
+      const c = custMap[p.customer_id] || {};
+      return { id: p.id, name: c.name || `#${p.id}`, toTrip: tripLabel(r.toTripId), ...r };
+    })
+    .filter(Boolean);
+  const totalTransferRefundOut = transferRefundRows.reduce((s, r) => s + r.dialihkan, 0);
+  const totalTransferHangus = transferRefundRows.reduce((s, r) => s + r.hangus, 0);
 
   const paymentsActive = payments.filter((p) => activePassengerIds.includes(p.passenger_id));
   const paymentsInactive = payments.filter((p) => !activePassengerIds.includes(p.passenger_id));
@@ -106,7 +148,7 @@ export default async function GroupCashflowDetailPage({ params }) {
   // R214 FIX: totalRealOut TIDAK include totalPnrDeposit
   // (karena PNR sudah otomatis ke-sync ke HPP via syncPnrToHPP di pnr.js,
   //  jadi dp_paid di trip_finance_items sudah include PNR deposit. Adding lagi = double count)
-  const totalRealOut = totalHppLunas + manualOut;
+  const totalRealOut = totalHppLunas + manualOut + totalTransferRefundOut;
   const realProfit = totalRealIn - totalRealOut;
 
   // === PROYEKSI ===
@@ -146,7 +188,7 @@ export default async function GroupCashflowDetailPage({ params }) {
       const c = custMap[p.customer_id] || {};
       const pays = paymentsByPassenger[p.id] || [];
       const total = pays.reduce((s, x) => s + (x.amount || 0), 0);
-      const label = p.transfer_status === 'transferred' ? 'Pindah'
+      const label = p.transfer_status === 'transferred' ? `Refund (pindah ke ${tripLabel(p.transferred_to_trip_id)})`
         : p.refund_status === 'refunded' ? 'Refund'
         : p.refund_status === 'partial_refund' ? 'Partial Refund' : '';
       return { type: 'Payment Transferred/Refunded', name: c.name || `#${p.id}`, note: label, amount: total };
@@ -165,6 +207,9 @@ export default async function GroupCashflowDetailPage({ params }) {
   const cashOutRows = [
     ...hppRefundLunas.map((i) => ({
       type: 'Refund Peserta', name: i.component, note: i.vendor_name || '', amount: hppPaidAmount(i),
+    })),
+    ...transferRefundRows.filter((r) => r.dialihkan > 0).map((r) => ({
+      type: 'Refund Peserta', name: r.name, note: `Dialihkan ke ${r.toTrip}`, amount: r.dialihkan,
     })),
     ...hppLunas.filter((i) => !(i.category || '').toLowerCase().includes('refund')).map((i) => ({
       type: hppLabel(i), name: i.component, note: i.vendor_name || '', amount: hppPaidAmount(i),
@@ -185,13 +230,25 @@ export default async function GroupCashflowDetailPage({ params }) {
     { metric: 'Profit', proyeksi: proyProfit, real: realProfit, selisih: realProfit - proyProfit },
   ];
 
-  const refundDetailRows = refunds.map((r) => ({
-    passenger: r.passenger_name || '-',
-    reason: r.reason,
-    total_paid: r.total_paid,
-    refund_amount: r.refund_amount,
-    admin_fee: r.admin_fee,
-  }));
+  const refundDetailRows = [
+    ...refunds.map((r) => ({
+      passenger: r.passenger_name || '-',
+      reason: r.reason,
+      total_paid: r.total_paid,
+      refund_amount: r.refund_amount,
+      admin_fee: r.admin_fee,
+    })),
+    ...transferRefundRows.map((r) => ({
+      passenger: r.name,
+      reason: `Pindah trip → ${r.toTrip}`,
+      total_paid: r.masuk,
+      refund_amount: r.dialihkan,
+      admin_fee: r.hangus,
+    })),
+  ];
+  const refundTrackCount = refunds.length + transferRefundRows.length;
+  const refundTrackOut = totalRefundAmount + totalTransferRefundOut;
+  const refundTrackFee = totalRefundAdminFee + totalTransferHangus;
 
   const s = statusCfg(trip.status);
   const fmtMoney = (v) => `Rp ${Number(v || 0).toLocaleString('id-ID')}`;
@@ -240,14 +297,14 @@ export default async function GroupCashflowDetailPage({ params }) {
         <StatCard label="Proyeksi Profit" value={fmtRupiah(proyProfit)} color="text-purple-700" bg="bg-purple-50" />
       </div>
 
-      {refunds.length > 0 && (
+      {refundTrackCount > 0 && (
         <div className="bg-white rounded-xl border-2 border-red-200 shadow-card overflow-hidden">
           <div className="px-5 py-3 border-b bg-red-50 border-red-200 flex items-center justify-between flex-wrap gap-2">
             <h2 className="font-bold text-red-800 flex items-center gap-2">
               <span>💸</span> Refund Tracking
             </h2>
             <div className="flex items-center gap-2">
-              <p className="text-xs text-slate-600">{refunds.length} refund approved</p>
+              <p className="text-xs text-slate-600">{refunds.length} refund approved{transferRefundRows.length > 0 && ` · ${transferRefundRows.length} pindah trip`}</p>
               <DownloadButtons
                 filename={`refunds-${trip.kode_trip || trip.id}`}
                 title={`Refund Detail — ${trip.name}`}
@@ -260,8 +317,8 @@ export default async function GroupCashflowDetailPage({ params }) {
                 ]}
                 rows={refundDetailRows}
                 summary={[
-                  { label: 'TOTAL REFUND OUT', value: fmtMoney(totalRefundAmount) },
-                  { label: 'TOTAL ADMIN FEE (HANGUS)', value: fmtMoney(totalRefundAdminFee) },
+                  { label: 'TOTAL REFUND OUT', value: fmtMoney(refundTrackOut) },
+                  { label: 'TOTAL ADMIN FEE (HANGUS)', value: fmtMoney(refundTrackFee) },
                 ]}
               />
             </div>
@@ -270,17 +327,17 @@ export default async function GroupCashflowDetailPage({ params }) {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
               <div className="bg-red-50 rounded-lg p-3 border border-red-200">
                 <p className="text-[10px] font-bold text-red-700 uppercase tracking-wider">💸 Total Refund Out</p>
-                <p className="mt-1 text-lg font-bold text-red-700">{fmtRupiah(totalRefundAmount)}</p>
-                <p className="text-[10px] text-slate-500 mt-0.5">Dana yang dikembalikan ke peserta</p>
+                <p className="mt-1 text-lg font-bold text-red-700">{fmtRupiah(refundTrackOut)}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Dana yang dikembalikan ke peserta / dialihkan ke trip lain</p>
               </div>
               <div className="bg-emerald-50 rounded-lg p-3 border border-emerald-200">
                 <p className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">🔥 Admin Fee (Dana Hangus)</p>
-                <p className="mt-1 text-lg font-bold text-emerald-700">{fmtRupiah(totalRefundAdminFee)}</p>
+                <p className="mt-1 text-lg font-bold text-emerald-700">{fmtRupiah(refundTrackFee)}</p>
                 <p className="text-[10px] text-slate-500 mt-0.5">Hangus = jadi cash in retained (keuntungan perusahaan)</p>
               </div>
               <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
                 <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider">📊 Total Refund Activity</p>
-                <p className="mt-1 text-lg font-bold text-slate-700">{fmtRupiah(totalRefundAmount + totalRefundAdminFee)}</p>
+                <p className="mt-1 text-lg font-bold text-slate-700">{fmtRupiah(refundTrackOut + refundTrackFee)}</p>
                 <p className="text-[10px] text-slate-500 mt-0.5">Total dibayar sebelum refund</p>
               </div>
             </div>
@@ -304,6 +361,15 @@ export default async function GroupCashflowDetailPage({ params }) {
                       <td className="px-2 py-1 text-right">{fmtRupiah(r.total_paid)}</td>
                       <td className="px-2 py-1 text-right text-red-700">{fmtRupiah(r.refund_amount)}</td>
                       <td className="px-2 py-1 text-right text-emerald-700">{fmtRupiah(r.admin_fee)}</td>
+                    </tr>
+                  ))}
+                  {transferRefundRows.map((r) => (
+                    <tr key={`tr-${r.id}`}>
+                      <td className="px-2 py-1">{r.name}</td>
+                      <td className="px-2 py-1 text-slate-600">📤 Pindah trip → {r.toTrip}</td>
+                      <td className="px-2 py-1 text-right">{fmtRupiah(r.masuk)}</td>
+                      <td className="px-2 py-1 text-right text-red-700">{fmtRupiah(r.dialihkan)}</td>
+                      <td className="px-2 py-1 text-right text-emerald-700">{fmtRupiah(r.hangus)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -371,7 +437,7 @@ export default async function GroupCashflowDetailPage({ params }) {
                   const c = custMap[p.customer_id] || {};
                   const pays = paymentsByPassenger[p.id] || [];
                   const total = pays.reduce((s, x) => s + (x.amount || 0), 0);
-                  const label = p.transfer_status === 'transferred' ? '📤 Pindah' :
+                  const label = p.transfer_status === 'transferred' ? `💸 Refund · pindah ke ${tripLabel(p.transferred_to_trip_id)}` :
                                 p.refund_status === 'refunded' ? '💸 Refund' :
                                 p.refund_status === 'partial_refund' ? '💸 Partial Refund' : '';
                   return (
@@ -384,13 +450,13 @@ export default async function GroupCashflowDetailPage({ params }) {
               </SubSection>
             )}
 
-            {totalRefundAdminFee > 0 && (
+            {refundTrackFee > 0 && (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">🔥 Dana Hangus (refund/cancel)</p>
-                  <p className="text-xs font-bold text-emerald-700">{fmtRupiah(totalRefundAdminFee)}</p>
+                  <p className="text-xs font-bold text-emerald-700">{fmtRupiah(refundTrackFee)}</p>
                 </div>
-                <p className="text-[10px] text-slate-500 mt-0.5">Admin fee peserta refund/cancel yang hangus = income retained perusahaan. Sudah tercakup di payment peserta transferred/refunded di atas (payment masuk − refund keluar), jadi tidak dihitung dobel.</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Admin fee peserta refund/cancel/pindah trip yang hangus = income retained perusahaan. Sudah tercakup di payment peserta transferred/refunded di atas (payment masuk − refund keluar), jadi tidak dihitung dobel.</p>
               </div>
             )}
 
@@ -431,6 +497,22 @@ export default async function GroupCashflowDetailPage({ params }) {
                   <div key={i.id} className="flex justify-between text-sm py-1">
                     <span className="text-slate-700">{i.component}</span>
                     <span className="font-semibold text-red-700">{fmtRupiah(hppPaidAmount(i))}</span>
+                  </div>
+                ))}
+              </SubSection>
+            )}
+
+            {totalTransferRefundOut > 0 && (
+              <SubSection title={`Refund Peserta — Dialihkan ke Trip Lain (${transferRefundRows.filter((r) => r.dialihkan > 0).length})`} total={totalTransferRefundOut} color="text-red-700">
+                {transferRefundRows.filter((r) => r.dialihkan > 0).map((r) => (
+                  <div key={r.id} className="py-1 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-slate-700">{r.name} <span className="text-[10px] text-slate-500">→ {r.toTrip}</span></span>
+                      <span className="font-semibold text-red-700">{fmtRupiah(r.dialihkan)}</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500">
+                      Dana masuk {fmtRupiah(r.masuk)} · dialihkan {fmtRupiah(r.dialihkan)} · hangus/admin fee <span className="text-emerald-700 font-semibold">{fmtRupiah(r.hangus)}</span>
+                    </p>
                   </div>
                 ))}
               </SubSection>

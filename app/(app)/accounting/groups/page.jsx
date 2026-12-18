@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { statusCfg } from '@/lib/utils/trip-status';
+import { computeTransferRefunds } from '@/lib/utils/transfer-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,8 +14,8 @@ export default async function RealCashflowGroupPage() {
 
   const [tripsRes, passRes, payRes, finItemsRes, accEntriesRes] = await Promise.all([
     supabase.from('trips').select('id, kode_trip, name, status, departure').order('departure', { ascending: false, nullsFirst: false }),
-    fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, price_paid')),
-    fetchAll(() => supabase.from('participant_payments').select('passenger_id, amount')),
+    fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, price_paid, transfer_status, transferred_to_passenger_id, transferred_to_trip_id')),
+    fetchAll(() => supabase.from('participant_payments').select('passenger_id, amount, type, notes, is_transferred')),
     fetchAll(() => supabase.from('trip_finance_items').select('trip_id, item_type, total_amount, dp_paid, payment_status')),
     fetchAll(() => supabase.from('accounting_entries').select('trip_id, type, amount')),
   ]);
@@ -51,6 +52,18 @@ export default async function RealCashflowGroupPage() {
     byTrip[p.trip_id].paxCount++;
     byTrip[p.trip_id].realIncomeExpected += p.price_paid || 0;
     byTrip[p.trip_id].realIn += paidByPassenger[p.id] || 0;
+  }
+
+  // Pindah trip = refund di trip asal: dana yg dialihkan ke trip tujuan = Real Cash Out (Refund Peserta).
+  // Selisih (dana masuk − dialihkan) = dana hangus/admin fee yg tertinggal di trip asal.
+  const transferRefunds = computeTransferRefunds(
+    passengers.filter((p) => p.transfer_status === 'transferred'),
+    payments,
+  );
+  for (const p of passengers) {
+    const r = transferRefunds[p.id];
+    if (!r || !byTrip[p.trip_id]) continue;
+    byTrip[p.trip_id].realOut += r.dialihkan;
   }
 
   // Finance items: proyeksi income + proyeksi hpp + real out (hpp dp_paid / lunas)
