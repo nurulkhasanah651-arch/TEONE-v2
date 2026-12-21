@@ -52,6 +52,7 @@ export default async function ProfitEstimatePage({ searchParams }) {
         vendors={est.vendors}
         autoIncome={est.autoIncome}
         autoExpense={est.autoExpense}
+        pnrTotals={est.pnrTotals}
         templates={est.templates}
         hotelRooms={est.hotelRooms}
         savedAt={est.savedAt}

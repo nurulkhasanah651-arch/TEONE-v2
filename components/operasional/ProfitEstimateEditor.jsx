@@ -7,6 +7,7 @@
 import { useState, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { saveProfitEstimate } from '@/lib/actions/profit-estimate';
+import { isReplacedByPnr } from '@/lib/utils/pnr-ticket-total';
 
 const rupiah = (n) => 'Rp ' + (Math.round(Number(n) || 0)).toLocaleString('id-ID');
 const HEADCOUNT_KEYS = ['quad', 'triple', 'double', 'single', 'child_no_bed', 'infant', 'land_tour'];
@@ -20,7 +21,7 @@ const DEFAULT_HOTEL_ROOMS = [
   { room: 'double', label: 'Hotel Double' }, { room: 'single', label: 'Hotel Single' },
 ];
 
-export default function ProfitEstimateEditor({ trip, meta: metaInit, income: incomeInit, expense: expenseInit, vendors: vendorsInit, autoIncome, autoExpense, templates, hotelRooms, savedAt, savedAtFmt, savedBy }) {
+export default function ProfitEstimateEditor({ trip, meta: metaInit, income: incomeInit, expense: expenseInit, vendors: vendorsInit, autoIncome, autoExpense, pnrTotals, templates, hotelRooms, savedAt, savedAtFmt, savedBy }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [savedMsg, setSavedMsg] = useState('');
@@ -99,6 +100,10 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
   const roomSubtotal = (h, kurs = 1) => (num(h.unit_cost) * kurs / occ(h)) * effQty(h) * nightsOf(h);
   const hotelTotal = (r) => { const k = kursOf(r.kurs); return (r.rooms || []).reduce((s, h) => s + roomSubtotal(h, k), 0); };
   const itemSubtotal = (r) => num(r.unit_cost) * kursOf(r.kurs) * effQty(r);
+  // Baris International/Domestic Flight manual DIGANTI total PNR kalau PNR jenis tsb sudah ada
+  // (total > 0) — tidak dihitung, supaya tidak dobel dengan baris otomatis "dari PNR".
+  const replaced = (r) => isReplacedByPnr(r, pnrTotals);
+  const rowExpense = (r) => (replaced(r) ? 0 : (r.type === 'hotel' ? hotelTotal(r) : itemSubtotal(r)));
 
   // Baris otomatis (read-only): dana hangus → income, biaya visa dari Payment Visa → HPP.
   const AUTO_INCOME = Array.isArray(autoIncome) ? autoIncome : [];
@@ -108,7 +113,7 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
 
   const totals = useMemo(() => {
     const totalIncome = income.reduce((s, r) => s + (r.removed ? 0 : num(r.basic_fare) * num(r.pax)), 0) + autoIncomeTotal;
-    const totalExpense = expense.reduce((s, r) => s + (r.type === 'hotel' ? hotelTotal(r) : itemSubtotal(r)), 0) + autoExpenseTotal;
+    const totalExpense = expense.reduce((s, r) => s + rowExpense(r), 0) + autoExpenseTotal;
     const headcount = income.filter((r) => HEADCOUNT_KEYS.includes(r.key) && !r.removed).reduce((s, r) => s + num(r.pax), 0);
     const margin = totalIncome - totalExpense;
     const perPax = headcount > 0 ? margin / headcount : 0;
@@ -117,7 +122,7 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
 
   // Margin per vendor (income sama, HPP beda) untuk tabel perbandingan.
   const vendorTotals = useMemo(() => vendors.map((v) => {
-    const exp = (v.expense || []).reduce((s, r) => s + (r.type === 'hotel' ? hotelTotal(r) : itemSubtotal(r)), 0) + autoExpenseTotal;
+    const exp = (v.expense || []).reduce((s, r) => s + rowExpense(r), 0) + autoExpenseTotal;
     const margin = totals.totalIncome - exp;
     return { name: v.name, expense: exp, margin, perPax: totals.headcount > 0 ? margin / totals.headcount : 0 };
   }), [vendors, totals.totalIncome, totals.headcount, qtySources, autoExpenseTotal]);
@@ -279,15 +284,18 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
               <div className="px-2 py-1 no-print"><button onClick={() => addHotelRoom(i)} className="text-[11px] text-amber-700 font-semibold">+ tambah tipe kamar</button></div>
             </div>
           ) : (
-            <div key={i} className="border border-slate-200 rounded-lg overflow-x-auto">
+            <div key={i} className={`border rounded-lg overflow-x-auto ${replaced(r) ? 'border-slate-200 bg-slate-50 opacity-60 print:hidden' : 'border-slate-200'}`}>
               <table className="w-full text-xs border-collapse"><tbody>
+                {replaced(r) && (
+                  <tr><td colSpan={8} className="px-1 pt-1 text-[10px] text-slate-500 no-print">↳ Tidak dihitung: diganti total tiket dari PNR (baris hijau di bawah). Angka manual ini dipakai lagi kalau PNR-nya dilepas dari trip atau totalnya 0.</td></tr>
+                )}
                 <tr>
                   <td className="px-1 py-1 w-40"><input className={inp} value={r.category} onChange={(e) => setExpCell(i, 'category', e.target.value)} placeholder="Category (mis. Flight)" /></td>
                   <td className="px-1 py-1"><input className={inp} value={r.component} onChange={(e) => setExpCell(i, 'component', e.target.value)} placeholder="Component (mis. Adult)" /></td>
                   <td className="px-1 py-1 w-24"><input className={`${inp} text-right`} inputMode="numeric" value={money(r.unit_cost)} onChange={(e) => setExpCell(i, 'unit_cost', digits(e.target.value))} placeholder="harga" /></td>
                   <td className="px-1 py-1 w-20"><input className={`${inp} text-right`} inputMode="numeric" value={money(r.kurs)} onChange={(e) => setExpCell(i, 'kurs', digits(e.target.value))} placeholder="kurs (kosong=1)" title="Kurs ke Rupiah. Kosongkan/0 jika harga sudah Rupiah." /></td>
                   <td className="px-1 py-1 w-16"><input className={`${inp} text-center ${isAutoQty(r) ? 'bg-emerald-50' : ''}`} title={isAutoQty(r) ? 'otomatis dari income (pax) — ketik untuk override' : ''} inputMode="numeric" value={effQty(r)} onChange={(e) => setExpQty(i, e.target.value)} placeholder="qty" /></td>
-                  <td className="px-1 py-1 w-28 text-right font-semibold whitespace-nowrap">{rupiah(itemSubtotal(r))}</td>
+                  <td className={`px-1 py-1 w-28 text-right font-semibold whitespace-nowrap ${replaced(r) ? 'line-through text-slate-400' : ''}`}>{rupiah(itemSubtotal(r))}</td>
                   <td className="px-1 py-1"><input className={inp} value={r.noted} onChange={(e) => setExpCell(i, 'noted', e.target.value)} placeholder="noted" /></td>
                   <td className="px-1 py-1 w-8 text-center no-print"><button onClick={() => delExp(i)} className="text-red-500 text-xs">✕</button></td>
                 </tr>
@@ -312,7 +320,7 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
           ))}
         </div>
         {(AUTO_INCOME.length > 0 || AUTO_EXPENSE.length > 0) && (
-          <p className="text-[10px] text-slate-500 mt-2 no-print">⟳ Baris <b>otomatis</b> (Dana Hangus &amp; Visa dari Payment Visa) dihitung langsung dari data terkini — tidak perlu diisi manual &amp; tidak ikut tersimpan.</p>
+          <p className="text-[10px] text-slate-500 mt-2 no-print">⟳ Baris <b>otomatis</b> (Tiket dari PNR, Dana Hangus &amp; Visa dari Payment Visa) dihitung langsung dari data terkini, berlaku untuk semua vendor — tidak perlu diisi manual &amp; tidak ikut tersimpan. Tiket PNR = total per PNR (FIT: harga total, group/domestik: seat × harga/seat).</p>
         )}
         <div className="flex items-center justify-between mt-2 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
           <span className="text-xs font-bold text-rose-700">TOTAL EXPENSE</span>
