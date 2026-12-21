@@ -122,14 +122,14 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
     const margin = totalIncome - totalExpense;
     const perPax = headcount > 0 ? margin / headcount : 0;
     return { totalIncome, totalExpense, headcount, margin, perPax };
-  }, [income, expense, vendors, activeV, qtySources, autoIncomeTotal, autoExpenseTotal]);
+  }, [income, expense, vendors, activeV, qtySources, autoIncomeTotal, autoExpenseTotal, pnrAuto, pnrTotals]);
 
   // Margin per vendor (income sama, HPP beda) untuk tabel perbandingan.
   const vendorTotals = useMemo(() => vendors.map((v) => {
     const exp = (v.expense || []).reduce((s, r) => s + rowExpense(r), 0) + pnrTotalOf(v) + autoExpenseTotal;
     const margin = totals.totalIncome - exp;
     return { name: v.name, expense: exp, margin, perPax: totals.headcount > 0 ? margin / totals.headcount : 0 };
-  }), [vendors, totals.totalIncome, totals.headcount, qtySources, autoExpenseTotal]);
+  }), [vendors, totals.totalIncome, totals.headcount, qtySources, autoExpenseTotal, pnrAuto, pnrTotals]);
 
   function doSave() {
     setSavedMsg('');
