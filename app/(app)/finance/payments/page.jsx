@@ -18,17 +18,20 @@ export default async function PaymentsListPage() {
   const _brand = (() => { try { return currentBrandCode() || ''; } catch { return ''; } })();
   const supabase = createClient();
 
-  const [tripsRes, passengersRes, paymentsRes] = await Promise.all([
+  // PERF: cek scope PIC jalan paralel dengan query data (dulu berurutan setelahnya).
+  const scopePromise = supabase.auth.getUser().then(({ data: { user } }) => getPicScope(supabase, user));
+  const [tripsRes, passengersRes, paymentsRes, scope] = await Promise.all([
     supabase.from('trips').select('id, kode_trip, name, status, departure, quota, sold, price_breakdown, pic, pic_email').order('departure', { ascending: true }),
     // R215y⁴: tambah transfer_status + refund_status biar bisa filter peserta aktif
     fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, price_paid, room_type, discount_amount, transfer_status, refund_status')),
     // R215y⁴: tambah is_transferred biar bisa exclude payment yg udah dipindah
     fetchAll(() => supabase.from('participant_payments').select('passenger_id, amount, type, is_transferred')),
+    scopePromise,
   ]);
 
   let trips = tripsRes.data || [];
   // KHASANAH: PIC hanya lihat trip miliknya (teone tak terpengaruh — brand-gated di helper)
-  { const { data: { user } } = await supabase.auth.getUser(); const scope = await getPicScope(supabase, user); trips = filterTripsForPic(trips, scope); }
+  trips = filterTripsForPic(trips, scope);
   const allPassengers = passengersRes || [];
   const allPayments = paymentsRes || [];
 

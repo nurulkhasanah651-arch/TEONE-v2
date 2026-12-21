@@ -16,22 +16,20 @@ export const dynamic = 'force-dynamic';
 export default async function FinancePage() {
   const supabase = createClient();
 
-  const [tripsRes, itemsRes, pnrRes, paxRes, accRes] = await Promise.all([
+  const _isKh = currentBrandCode() === 'khasanah';
+  // PERF: tour templates & transfer manual ikut diambil paralel (dulu berurutan setelah query utama).
+  const [tripsRes, itemsRes, pnrRes, paxRes, accRes, _tourTpl, manualTransfers] = await Promise.all([
     supabase.from('trips').select('id, status, price_breakdown, visa_requirement'),
     supabase.from('trip_finance_items').select('trip_id, item_type, total_amount'),
     supabase.from('flight_inventory').select('id', { count: 'exact', head: true }),
     fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, room_type, price_paid, age_type, discount_amount, include_visa, include_asuransi, visa_ready, visa_type')),
     supabase.from('accounting_entries').select('type, amount'),
+    _isKh ? getTourTemplates().catch(() => null) : Promise.resolve(null),
+    getManualTransfers({ limit: 150 }).catch(() => []),
   ]);
 
   const trips = tripsRes.data || [];
-  const _isKh = currentBrandCode() === 'khasanah';
-  const _tourTpl = _isKh ? await getTourTemplates().catch(() => null) : null;
-  let manualPendingCount = 0;
-  try {
-    const mt = await getManualTransfers({ limit: 150 });
-    manualPendingCount = mt.filter((r) => r.manual_status === 'pending' && r.status !== 'paid').length;
-  } catch {}
+  const manualPendingCount = (manualTransfers || []).filter((r) => r.manual_status === 'pending' && r.status !== 'paid').length;
   const items = itemsRes.data || [];
   const allPax = paxRes || [];
   const totalTrips = trips.length;
