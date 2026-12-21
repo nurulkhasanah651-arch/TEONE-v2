@@ -7,7 +7,7 @@
 import { useState, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { saveProfitEstimate } from '@/lib/actions/profit-estimate';
-import { isReplacedByPnr } from '@/lib/utils/pnr-ticket-total';
+import { isReplacedByPnr, pnrRowAmount } from '@/lib/utils/pnr-ticket-total';
 
 const rupiah = (n) => 'Rp ' + (Math.round(Number(n) || 0)).toLocaleString('id-ID');
 const HEADCOUNT_KEYS = ['quad', 'triple', 'double', 'single', 'child_no_bed', 'infant', 'land_tour'];
@@ -21,7 +21,7 @@ const DEFAULT_HOTEL_ROOMS = [
   { room: 'double', label: 'Hotel Double' }, { room: 'single', label: 'Hotel Single' },
 ];
 
-export default function ProfitEstimateEditor({ trip, meta: metaInit, income: incomeInit, expense: expenseInit, vendors: vendorsInit, autoIncome, autoExpense, pnrTotals, templates, hotelRooms, savedAt, savedAtFmt, savedBy }) {
+export default function ProfitEstimateEditor({ trip, meta: metaInit, income: incomeInit, expense: expenseInit, vendors: vendorsInit, autoIncome, autoExpense, pnrAuto, pnrTotals, templates, hotelRooms, savedAt, savedAtFmt, savedBy }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [savedMsg, setSavedMsg] = useState('');
@@ -31,10 +31,14 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
   // Vendor #1 = utama (dipakai Proyeksi/Accounting), sisanya perbandingan.
   const [vendors, setVendors] = useState(() => {
     const base = (Array.isArray(vendorsInit) && vendorsInit.length) ? vendorsInit : [{ name: 'Vendor 1', expense: expenseInit || [] }];
-    return base.map((v, i) => ({ name: v?.name || `Vendor ${i + 1}`, expense: Array.isArray(v?.expense) ? v.expense : [] }));
+    return base.map((v, i) => ({ name: v?.name || `Vendor ${i + 1}`, expense: Array.isArray(v?.expense) ? v.expense : [], pnr_override: v?.pnr_override || { international: null, domestic: null } }));
   });
   const [activeV, setActiveV] = useState(0);
   const expense = vendors[activeV]?.expense || [];
+  // Nominal tiket dari PNR bisa diedit ops per vendor (menang atas total PNR); kosong/reset = ikut PNR.
+  const PNR_ROWS = Array.isArray(pnrAuto) ? pnrAuto : [];
+  const setPnrOverride = (kind, val) => setVendors((vs) => vs.map((v, idx) => (idx === activeV ? { ...v, pnr_override: { ...(v.pnr_override || {}), [kind]: val } } : v)));
+  const pnrTotalOf = (v) => PNR_ROWS.reduce((s, r) => s + pnrRowAmount(r, v?.pnr_override), 0);
   const setExpense = (updater) => setVendors((vs) => vs.map((v, idx) => (idx === activeV ? { ...v, expense: (typeof updater === 'function' ? updater(v.expense) : updater) } : v)));
   const TPL = templates && templates.length ? templates : DEFAULT_TEMPLATES;
   const HROOMS = hotelRooms && hotelRooms.length ? hotelRooms : DEFAULT_HOTEL_ROOMS;
@@ -72,7 +76,7 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
   const delHotelRoom = (i, ri) => setExpense((rows) => rows.map((r, idx) => (idx === i ? { ...r, rooms: r.rooms.filter((_, hi) => hi !== ri) } : r)));
 
   // ── Vendor perbandingan ──
-  const addVendor = () => { const cur = vendors[activeV]?.expense || []; const at = vendors.length; setVendors((vs) => [...vs, { name: `Vendor ${vs.length + 1}`, expense: JSON.parse(JSON.stringify(cur)) }]); setActiveV(at); };
+  const addVendor = () => { const cur = vendors[activeV]?.expense || []; const curPnr = vendors[activeV]?.pnr_override || { international: null, domestic: null }; const at = vendors.length; setVendors((vs) => [...vs, { name: `Vendor ${vs.length + 1}`, expense: JSON.parse(JSON.stringify(cur)), pnr_override: { ...curPnr } }]); setActiveV(at); };
   const delVendor = (idx) => { if (vendors.length <= 1) return; const newLen = vendors.length - 1; setVendors((vs) => vs.filter((_, i) => i !== idx)); setActiveV((a) => { let n = a; if (idx < a) n = a - 1; else if (idx === a) n = idx; return Math.max(0, Math.min(n, newLen - 1)); }); };
   const renameVendor = (idx, name) => setVendors((vs) => vs.map((v, i) => (i === idx ? { ...v, name } : v)));
   const setPrimary = (idx) => { if (idx === 0) return; setVendors((vs) => { const nv = [...vs]; const [p] = nv.splice(idx, 1); nv.unshift(p); return nv; }); setActiveV(0); };
@@ -113,16 +117,16 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
 
   const totals = useMemo(() => {
     const totalIncome = income.reduce((s, r) => s + (r.removed ? 0 : num(r.basic_fare) * num(r.pax)), 0) + autoIncomeTotal;
-    const totalExpense = expense.reduce((s, r) => s + rowExpense(r), 0) + autoExpenseTotal;
+    const totalExpense = expense.reduce((s, r) => s + rowExpense(r), 0) + pnrTotalOf(vendors[activeV]) + autoExpenseTotal;
     const headcount = income.filter((r) => HEADCOUNT_KEYS.includes(r.key) && !r.removed).reduce((s, r) => s + num(r.pax), 0);
     const margin = totalIncome - totalExpense;
     const perPax = headcount > 0 ? margin / headcount : 0;
     return { totalIncome, totalExpense, headcount, margin, perPax };
-  }, [income, expense, qtySources, autoIncomeTotal, autoExpenseTotal]);
+  }, [income, expense, vendors, activeV, qtySources, autoIncomeTotal, autoExpenseTotal]);
 
   // Margin per vendor (income sama, HPP beda) untuk tabel perbandingan.
   const vendorTotals = useMemo(() => vendors.map((v) => {
-    const exp = (v.expense || []).reduce((s, r) => s + rowExpense(r), 0) + autoExpenseTotal;
+    const exp = (v.expense || []).reduce((s, r) => s + rowExpense(r), 0) + pnrTotalOf(v) + autoExpenseTotal;
     const margin = totals.totalIncome - exp;
     return { name: v.name, expense: exp, margin, perPax: totals.headcount > 0 ? margin / totals.headcount : 0 };
   }), [vendors, totals.totalIncome, totals.headcount, qtySources, autoExpenseTotal]);
@@ -302,6 +306,23 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
               </tbody></table>
             </div>
           ))}
+          {PNR_ROWS.map((r) => {
+            const ov = vendors[activeV]?.pnr_override?.[r.kind];
+            const edited = ov != null && ov !== '';
+            return (
+            <div key={r.key} className={`border rounded-lg overflow-x-auto ${edited ? 'border-amber-300 bg-amber-50/40' : 'border-emerald-200 bg-emerald-50/40'}`}>
+              <table className="w-full text-xs border-collapse"><tbody>
+                <tr>
+                  <td className="px-1 py-1 w-40"><span className="font-medium text-emerald-800">{r.category}</span></td>
+                  <td className="px-1 py-1 text-slate-500">{r.label} <span className="text-[9px] text-slate-400">{edited ? `diedit · PNR ${rupiah(r.amount)}` : 'otomatis · bisa diedit'}</span></td>
+                  <td className="px-1 py-1 w-36"><input className={`${inp} text-right ${edited ? 'bg-amber-50' : 'bg-emerald-50'}`} inputMode="numeric" value={money(edited ? ov : r.amount)} onChange={(e) => setPnrOverride(r.kind, digits(e.target.value))} title="Total tiket dari PNR. Ketik untuk menyesuaikan nominal (hanya untuk vendor ini)." /></td>
+                  <td className="px-1 py-1 w-28 text-right font-semibold whitespace-nowrap text-rose-700">{rupiah(pnrRowAmount(r, vendors[activeV]?.pnr_override))}</td>
+                  <td className="px-1 py-1 w-24 text-center no-print">{edited && <button onClick={() => setPnrOverride(r.kind, null)} className="text-[10px] text-emerald-700 font-semibold" title="Kembalikan ke total PNR">↺ ikut PNR</button>}</td>
+                </tr>
+              </tbody></table>
+            </div>
+            );
+          })}
           {AUTO_EXPENSE.map((r) => (
             <div key={r.key} className="border border-emerald-200 bg-emerald-50/40 rounded-lg overflow-x-auto">
               <table className="w-full text-xs border-collapse"><tbody>
@@ -319,8 +340,8 @@ export default function ProfitEstimateEditor({ trip, meta: metaInit, income: inc
             </div>
           ))}
         </div>
-        {(AUTO_INCOME.length > 0 || AUTO_EXPENSE.length > 0) && (
-          <p className="text-[10px] text-slate-500 mt-2 no-print">⟳ Baris <b>otomatis</b> (Tiket dari PNR, Dana Hangus &amp; Visa dari Payment Visa) dihitung langsung dari data terkini, berlaku untuk semua vendor — tidak perlu diisi manual &amp; tidak ikut tersimpan. Tiket PNR = total per PNR (FIT: harga total, group/domestik: seat × harga/seat).</p>
+        {(AUTO_INCOME.length > 0 || AUTO_EXPENSE.length > 0 || PNR_ROWS.length > 0) && (
+          <p className="text-[10px] text-slate-500 mt-2 no-print">⟳ Baris <b>otomatis</b> (Tiket dari PNR, Dana Hangus &amp; Visa dari Payment Visa) dihitung langsung dari data terkini, berlaku untuk semua vendor. Tiket PNR = total per PNR (FIT: harga total, group/domestik: seat × harga/seat); nominalnya bisa diedit per vendor dan hasil edit yang dipakai sampai diklik ↺ ikut PNR.</p>
         )}
         <div className="flex items-center justify-between mt-2 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
           <span className="text-xs font-bold text-rose-700">TOTAL EXPENSE</span>
