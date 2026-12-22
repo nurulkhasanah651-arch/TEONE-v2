@@ -9,6 +9,7 @@ import { useState, useTransition } from 'react';
 import InvoiceWAButton from '@/components/invoice/InvoiceWAButton';
 import { useRouter } from 'next/navigation';
 import { useWaManual } from '@/components/wa/WaManualProvider';
+import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import {
   sendInvoiceWA,
   markInvoicePaidManual,
@@ -22,6 +23,7 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState('');
   const showWaManual = useWaManual();
+  const { askPayment, paymentPrompt } = usePaymentDatePrompt();
 
 
   function handleSendWA() {
@@ -38,11 +40,16 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
     });
   }
 
-  function handleMarkPaid() {
-    if (!confirm(`Mark invoice ${invoice.invoice_no} sebagai PAID manual? (Owner sudah cek mutasi bank)\n\nReceipt WA akan otomatis terkirim.`)) return;
+  async function handleMarkPaid() {
+    const pay = await askPayment({
+      title: `Mark ${invoice.invoice_no} sebagai PAID?`,
+      message: 'Pastikan mutasi bank sudah dicek. Receipt WA akan otomatis terkirim.',
+      submitLabel: 'Mark Paid',
+    });
+    if (!pay) return;
     startTransition(async () => {
       setError('');
-      const r = await markInvoicePaidManual(invoice.id);
+      const r = await markInvoicePaidManual(invoice.id, pay.date);
       if (r?.error) { setError(r.error); router.refresh(); return; }
       if (r.wa_manual) {
         showWaManual({ message: r.wa_message, phone: r.wa_phone, name: r.customer_name, title: 'Kirim WA manual' });
@@ -139,6 +146,7 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
       )}
       {error && <p className="text-xs text-red-700">{error}</p>}
     </div>
+    {paymentPrompt}
     </>
   );
 }

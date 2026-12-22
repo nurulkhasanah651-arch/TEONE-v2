@@ -6,12 +6,13 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toggleMilestone, updatePaymentAmount, updatePaymentNotes, settlePelunasanAll } from '@/lib/actions/payments';
-import { fmtRupiah } from '@/lib/utils/format';
+import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { deriveMilestones, expectedPerPassenger, mainExpectedPerPassenger, paxRoomKey } from '@/lib/utils/price-breakdown';
 import { tourPpnReg } from '@/lib/utils/umroh-plus';
 import InvoicePanelForPassenger from '@/components/invoice/InvoicePanelForPassenger';
 import DiscountPanel from '@/components/finance/DiscountPanel';
 import { useWaManual } from '@/components/wa/WaManualProvider';
+import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import PaxSearch, { matchesName } from '@/components/common/PaxSearch';
 
 export default function PaymentMatrix({
@@ -32,6 +33,7 @@ export default function PaymentMatrix({
   const [editingNotes, setEditingNotes] = useState(null);
   const [expandedRow, setExpandedRow] = useState(null);
   const showWaManual = useWaManual();
+  const { askPayment, paymentPrompt } = usePaymentDatePrompt();
   const [q, setQ] = useState('');
 
   const router = useRouter();
@@ -90,10 +92,15 @@ export default function PaymentMatrix({
     });
   }
 
-  function handleSettleAll(passengerId, nm) {
-    if (!confirm(`Lunasi SEMUA tagihan ${nm || 'peserta'} sekaligus (sisa pokok + Visa + Asuransi yang di-include)?\n\nKalau peserta bagian KELUARGA, seluruh anggota keluarga ikut dilunasi.`)) return;
+  async function handleSettleAll(passengerId, nm) {
+    const pay = await askPayment({
+      title: `Lunasi SEMUA tagihan ${nm || 'peserta'} sekaligus?`,
+      message: 'Mencakup sisa pokok + Visa + Asuransi yang di-include. Kalau peserta bagian KELUARGA, seluruh anggota keluarga ikut dilunasi.',
+      submitLabel: 'Lunasi',
+    });
+    if (!pay) return;
     startTransition(async () => {
-      const result = await settlePelunasanAll(passengerId, tripId);
+      const result = await settlePelunasanAll(passengerId, tripId, { paymentDate: pay.date });
       if (result?.error) { alert(result.error); return; }
       if (result.wa_manual) {
         showWaManual({ message: result.wa_message, phone: result.wa_phone, name: result.customer_name || nm, title: 'Pelunasan tercatat — kirim WA manual' });
@@ -113,14 +120,16 @@ export default function PaymentMatrix({
     });
   }
 
-  // Catat pembayaran milestone dgn NOMINAL CUSTOM (default template, bisa diubah).
-  async function handleCreateAmount(passengerId, type, amount) {
-    const amt = parseInt(amount) || 0;
-    if (amt <= 0) { setEditingCell(null); return; }
+  // Catat pembayaran milestone: NOMINAL (default template, bisa diubah) + TANGGAL payment.
+  async function handleCreate(passengerId, nm, m) {
+    const pay = await askPayment({
+      title: `Catat ${m.label} — ${nm || 'peserta'}`,
+      amount: m.amount || 0,
+    });
+    if (!pay) return;
     startTransition(async () => {
-      const result = await toggleMilestone(passengerId, tripId, type, amt);
+      const result = await toggleMilestone(passengerId, tripId, m.key, pay.amount, pay.date);
       if (result?.error) alert(result.error);
-      setEditingCell(null);
       router.refresh();
     });
   }
@@ -185,6 +194,7 @@ export default function PaymentMatrix({
 
   return (
     <>
+    {paymentPrompt}
     <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
       <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
         <div>
@@ -277,7 +287,7 @@ export default function PaymentMatrix({
                     {milestones.map((m) => {
                       const payment = paymentLookup[p.id]?.[m.key];
                       const isPaid = !!payment;
-                      const isEditing = editingCell?.passengerId === p.id && editingCell?.type === m.key;
+                      const isEditing = isPaid && editingCell?.passengerId === p.id && editingCell?.type === m.key;
                       const cellBg = m.source === 'main_addon' ? 'bg-blue-50/20'
                         : m.source === 'optional_addon' ? 'bg-indigo-50/20'
                         : (m.source === 'custom' || m.source === 'template_custom') ? 'bg-purple-50/20'
@@ -287,23 +297,23 @@ export default function PaymentMatrix({
                           {isEditing ? (
                             <input autoComplete="off"
                               type="number"
-                              defaultValue={isPaid ? (payment?.amount || 0) : (m.amount || 0)} min="0" autoFocus
-                              onBlur={(e) => (isPaid ? handleSaveAmount(payment.id, e.target.value) : handleCreateAmount(p.id, m.key, e.target.value))}
+                              defaultValue={payment.amount || 0} min="0" autoFocus
+                              onBlur={(e) => handleSaveAmount(payment.id, e.target.value)}
                               onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') setEditingCell(null); }}
                               className="w-20 px-1 py-0.5 border border-brand-500 rounded text-xs text-center"
                             />
                           ) : (
                             <button
-                              onClick={() => (isPaid ? handleToggle(p.id, m.key, m.amount) : setEditingCell({ passengerId: p.id, type: m.key }))}
+                              onClick={() => (isPaid ? handleToggle(p.id, m.key, m.amount) : handleCreate(p.id, c.name, m))}
                               disabled={pending}
                               className={`w-10 h-8 rounded font-bold text-sm transition-colors disabled:opacity-50 ${
                                 isPaid ? 'bg-green-500 hover:bg-green-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-400'
                               }`}
                               title={isPaid
-                                ? `Lunas: ${fmtRupiah(payment.amount)}`
+                                ? `Lunas: ${fmtRupiah(payment.amount)}${payment.paid_at ? ` · payment ${fmtDate(payment.paid_at)}` : ''}`
                                 : m.isOptional
                                   ? `Opt-in: klik untuk add ${m.label} (${fmtRupiah(m.amount)}) ke expected peserta ini`
-                                  : `Klik untuk input nominal bayar (default ${fmtRupiah(m.amount)}, bisa diubah)`}
+                                  : `Klik untuk input nominal & tanggal bayar (default ${fmtRupiah(m.amount)}, bisa diubah)`}
                             >
                               {isPaid ? '✓' : '○'}
                             </button>
@@ -383,6 +393,7 @@ export default function PaymentMatrix({
                                 <div key={py.id} className="flex items-start gap-2 p-2 bg-white rounded border border-slate-200">
                                   <span className="text-xs font-bold text-brand-700 min-w-16">{py.type}</span>
                                   <span className="text-xs font-semibold text-green-700 min-w-24">{fmtRupiah(py.amount)}</span>
+                                  {py.paid_at && <span className="text-xs text-slate-500">{fmtDate(py.paid_at)}</span>}
                                   <div className="flex-1">
                                     {isEditingThisNote ? (
                                       <input autoComplete="off"

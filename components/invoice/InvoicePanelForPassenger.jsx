@@ -8,6 +8,8 @@ import { useState, useTransition, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useWaManual } from '@/components/wa/WaManualProvider';
+import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
+import { todayWIB } from '@/lib/utils/payment-date';
 import {
   createInvoice, createInvoiceAsPaid, sendInvoiceWA,
   markInvoicePaidManual, deleteInvoice,
@@ -92,9 +94,10 @@ export default function InvoicePanelForPassenger({
   const [amountPerPax, setAmountPerPax] = useState('');
   const [amount, setAmount] = useState('');
   const [dueDate, setDueDate] = useState('');
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(todayWIB());
   const [error, setError] = useState('');
   const showWaManual = useWaManual();
+  const { askPayment, paymentPrompt } = usePaymentDatePrompt();
 
   const [customPerPax, setCustomPerPax] = useState(false);
   const [perPaxAmounts, setPerPaxAmounts] = useState({});
@@ -306,10 +309,15 @@ export default function InvoicePanelForPassenger({
     });
   }
 
-  function handleMarkPaid(invoiceId, invoiceNo) {
-    if (!confirm(`Mark ${invoiceNo} sebagai LUNAS?\n\nReceipt + info sisa pembayaran auto-kirim WA.`)) return;
+  async function handleMarkPaid(invoiceId, invoiceNo) {
+    const pay = await askPayment({
+      title: `Mark ${invoiceNo} sebagai LUNAS?`,
+      message: 'Receipt + info sisa pembayaran auto-kirim WA.',
+      submitLabel: 'Mark LUNAS',
+    });
+    if (!pay) return;
     startTransition(async () => {
-      const r = await markInvoicePaidManual(invoiceId);
+      const r = await markInvoicePaidManual(invoiceId, pay.date);
       if (r?.error) { alert(r.error); router.refresh(); return; }
       if (r?.wa_manual) {
         showWaManual({ message: r.wa_message, phone: r.wa_phone, name: r.customer_name || customer?.name, title: 'Kirim WA manual' });
@@ -330,7 +338,7 @@ export default function InvoicePanelForPassenger({
 
   function openMode(m) {
     setMode(m); setError(''); setAmount(''); setAmountPerPax(''); setDueDate('');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(todayWIB());
     setCustomPerPax(false); setPerPaxAmounts({});
   }
 
@@ -342,6 +350,7 @@ export default function InvoicePanelForPassenger({
 
   return (
     <>
+    {paymentPrompt}
     <div className="mt-2">
       <button
         type="button"
@@ -554,7 +563,7 @@ export default function InvoicePanelForPassenger({
                 ) : (
                   <label className="block">
                     <span className="text-[10px] font-semibold text-slate-700 block mb-0.5">Tanggal Bayar</span>
-                    <input autoComplete="off" type="date" value={paymentDate} max={new Date().toISOString().slice(0, 10)}
+                    <input autoComplete="off" type="date" value={paymentDate} max={todayWIB()}
                       onChange={(e) => setPaymentDate(e.target.value)}
                       className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white" />
                   </label>
