@@ -5,6 +5,8 @@
 
 import { useState, useTransition } from 'react';
 import { approveRefund, rejectRefund, undoRefund } from '@/lib/actions/refunds';
+import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
+import { isPartialRefund, partialReasonLabel } from '@/lib/utils/partial-refund';
 
 const REASON_LABEL = {
   cancel: '❌ Cancel sendiri',
@@ -36,6 +38,25 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
   const [pending, startTransition] = useTransition();
   const [actionMsg, setActionMsg] = useState('');
   const [expandedId, setExpandedId] = useState(null);
+  const { askPayment, paymentPrompt } = usePaymentDatePrompt();
+
+  // Refund sebagian: peserta tetap ikut trip. Approve = uangnya sudah ditransfer balik.
+  async function handleApprovePartial(r) {
+    const pay = await askPayment({
+      title: `Refund ${fmtRupiah(r.refund_amount)} ke ${r.passenger_name || 'peserta'} sudah ditransfer?`,
+      message: 'Cicilan peserta berkurang sebesar ini dan tercatat sebagai cash out trip. Cash in yang lama tidak berubah, peserta tetap ikut trip.',
+      dateLabel: 'Tanggal refund',
+      dateHint: 'Isi tanggal uang keluar sesuai mutasi. Cash Out tercatat di tanggal ini.',
+      submitLabel: 'Sudah Ditransfer',
+    });
+    if (!pay) return;
+    setActionMsg('');
+    startTransition(async () => {
+      const res = await approveRefund(r.id, userEmail, { refundDate: pay.date });
+      if (res?.error) setActionMsg('❌ ' + res.error);
+      else { setActionMsg('✓ Refund sebagian tercatat sebagai cash out'); window.location.reload(); }
+    });
+  }
 
   function handleApprove(refundId) {
     if (!confirm('Approve refund ini?\n\nAkibatnya:\n• Peserta akan jadi status "refunded"\n• HPP item "Refund" otomatis dibuat di trip\n• Saldo bank otomatis kurang (cash out)\n• Invoice unpaid peserta di-cancel')) return;
@@ -58,8 +79,10 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
     });
   }
 
-  function handleUndo(refundId) {
-    if (!confirm('Undo refund? Ini akan hapus HPP item + restore peserta jadi active.')) return;
+  function handleUndo(refundId, partial) {
+    if (!confirm(partial
+      ? 'Undo refund sebagian? Cash out-nya dihapus dan cicilan peserta kembali seperti semula.'
+      : 'Undo refund? Ini akan hapus HPP item + restore peserta jadi active.')) return;
     setActionMsg('');
     startTransition(async () => {
       const r = await undoRefund(refundId);
@@ -80,6 +103,7 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+      {paymentPrompt}
       {actionMsg && (
         <div className="px-5 py-3 bg-blue-50 border-b border-blue-200 text-sm">{actionMsg}</div>
       )}
@@ -114,7 +138,10 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
                       <p className="text-xs text-slate-600">{r.trip_name || '—'}</p>
                     </td>
                     <td className="px-4 py-3">
-                      <p className="font-semibold text-xs">{REASON_LABEL[r.reason] || r.reason}</p>
+                      {isPartialRefund(r) && (
+                        <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 font-bold mb-0.5">↩ Refund sebagian, tetap ikut</span>
+                      )}
+                      <p className="font-semibold text-xs">{isPartialRefund(r) ? partialReasonLabel(r.reason) : (REASON_LABEL[r.reason] || r.reason)}</p>
                       {r.reason_detail && (
                         <p className="text-[10px] text-slate-500 italic line-clamp-2">"{r.reason_detail}"</p>
                       )}
@@ -133,11 +160,11 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
                         {r.status === 'pending_approval' && (
                           <>
                             <button
-                              onClick={() => handleApprove(r.id)}
+                              onClick={() => (isPartialRefund(r) ? handleApprovePartial(r) : handleApprove(r.id))}
                               disabled={pending}
                               className="text-xs px-2 py-1 rounded bg-green-500 hover:bg-green-600 text-white font-bold disabled:opacity-50"
                             >
-                              ✓ Approve
+                              {isPartialRefund(r) ? '✓ Sudah Ditransfer' : '✓ Approve'}
                             </button>
                             <button
                               onClick={() => handleReject(r.id)}
@@ -150,7 +177,7 @@ export default function RefundsTable({ refunds = [], userEmail = '' }) {
                         )}
                         {r.status === 'approved' && (
                           <button
-                            onClick={() => handleUndo(r.id)}
+                            onClick={() => handleUndo(r.id, isPartialRefund(r))}
                             disabled={pending}
                             className="text-xs px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-50"
                           >

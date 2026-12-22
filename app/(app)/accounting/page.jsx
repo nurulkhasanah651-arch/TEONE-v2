@@ -15,6 +15,7 @@ import AccountingSheetPanel from '@/components/accounting/AccountingSheetPanel';
 import DeleteTxButton from '@/components/accounting/DeleteTxButton';
 import { TlPaymentReminder } from '@/components/accounting/TlPayment';
 import { getTlPlotting } from '@/lib/actions/tl-plotting';
+import { withPartialHpp } from '@/lib/utils/partial-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,7 +129,7 @@ export default async function AccountingDashboard({ searchParams }) {
     return q;
   });
 
-  const [summaryRows, accounts, accEntries, payments, hppLunas, allFinItems, pnrs, trips, pendingRequests, tlRequests] = await Promise.all([
+  const [summaryRows, accounts, accEntries, payments, hppLunasRows, allFinItems, pnrs, trips, pendingRequests, tlRequests] = await Promise.all([
     safeQuery(supabase.rpc('accounting_summary')),
     safeQuery(supabase.from('accounts').select('*').eq('active', true)),
     // Hanya entry dalam periode (default: bulan ini) — tampilan transaksi. Saldo all-time via RPC.
@@ -141,6 +142,8 @@ export default async function AccountingDashboard({ searchParams }) {
     safeQuery(supabase.from('trip_finance_items').select('*').eq('item_type', 'hpp').eq('payment_request_status', 'requested').order('payment_requested_at', { ascending: true })),
     safeQuery(supabase.from('tl_payments').select('*').eq('status', 'requested').order('requested_at', { ascending: true })),
   ]);
+
+  const hppLunas = await withPartialHpp(supabase, hppLunasRows);
 
   // Ringkasan all-time (akurat, dihitung di DB via fungsi accounting_summary — tahan skala, hasil sama persis).
   const summary = (Array.isArray(summaryRows) && summaryRows[0]) ? summaryRows[0] : {};

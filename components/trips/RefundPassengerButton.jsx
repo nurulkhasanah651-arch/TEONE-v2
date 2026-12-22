@@ -146,7 +146,7 @@ export default function RefundPassengerButton({ passenger }) {
         type="button"
         onClick={() => { setOpen(true); setError(''); }}
         className="text-xs px-2 py-1 rounded border border-red-300 bg-red-50 hover:bg-red-100 text-red-800 font-semibold"
-        title="Refund peserta (cancel / visa ditolak / dll)"
+        title="Refund peserta yang BATAL ikut trip (cancel / visa ditolak / dll)"
       >
         💸 Refund
       </button>

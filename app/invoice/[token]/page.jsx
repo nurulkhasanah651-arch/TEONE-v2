@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import { createPublicClient as createClient } from '@/lib/supabase/server';
 import { getExpectedAndPaidForPassenger } from '@/lib/actions/invoices';
 import { getInvoiceBilling } from '@/lib/shop/invoice-bill';
+import { partialReasonLabel } from '@/lib/utils/partial-refund';
 import { invoiceAllInOutstanding } from '@/lib/shop/fulfillment';
 import { getTourAddonTemplatesPublic } from '@/lib/shop/data';
 import { detectTourAddon, isInfantRoom } from '@/lib/utils/umroh-plus';
@@ -201,6 +202,7 @@ export default async function PublicInvoicePage({ params }) {
   let famVisaPokok = 0, famAsuransiPokok = 0, famVisaPokokCount = 0, famAsuransiPokokCount = 0;
   let famAddonItems = [];
   let famMembers = [];
+  let refundItems = [], refundCutPokok = 0;
   if (inv.trip_id && (inv.passenger_id || (Array.isArray(inv.covers_passenger_ids) && inv.covers_passenger_ids.length))) {
     try {
       const bill = await getInvoiceBilling(supabase, inv);
@@ -213,6 +215,8 @@ export default async function PublicInvoicePage({ params }) {
       ppnReal = Number(bill.ppnTotal) || 0;
       ppnLabelReal = bill.ppnLabel || '';
       famMembers = bill.members || [];
+      refundItems = bill.refundItems || [];
+      refundCutPokok = Number(bill.refundCutPokok) || 0;
       famRoom = bill.members.reduce((t, m) => t + (m.roomPrice || 0), 0);
       famTips = bill.members.reduce((t, m) => t + (m.tips || 0), 0);
       famCity = bill.members.reduce((t, m) => t + (m.cityTax || 0), 0);
@@ -281,7 +285,8 @@ export default async function PublicInvoicePage({ params }) {
   const rTips = famResolved ? famTips : tips;
   const rCity = famResolved ? famCity : cityTax;
   // expectedTotalReal sudah termasuk PPN → keluarkan PPN dulu supaya baris kamar/penyesuaian tidak ketambahan.
-  const _pokokGross = (Number(expectedTotalReal) || 0) + (Number(discountReal) || 0) - (Number(ppnReal) || 0);
+  const _pokokGross = (Number(expectedTotalReal) || 0) + (Number(discountReal) || 0) - (Number(ppnReal) || 0)
+    + refundCutPokok; // biaya batal ditampilkan sbg baris sendiri di bawah, bukan "penyesuaian harga"
   const _extras = (rTips || 0) + (rCity || 0) + (famFlight || 0) + (famBaggage || 0) + (famBase || 0) + (famPerlengkapan || 0)
     + (famVisaPokok || 0) + (famAsuransiPokok || 0)
     + (famAsrTipsLocal || 0) + (famHandlingPerl || 0) + (famVisaAsr || 0);
@@ -292,7 +297,7 @@ export default async function PublicInvoicePage({ params }) {
   // jadi baris kamar tampil sesuai harga peserta & TIDAK ada "Penyesuaian harga khusus".
   const _hargaFinal = !!(breakdown && breakdown._harga_final === true);
   const _mExtras = (m) => (Number(m.tips)||0)+(Number(m.cityTax)||0)+(Number(m.flight)||0)+(Number(m.baggage)||0)+(Number(m.baseFee)||0)+(Number(m.perlengkapan)||0)+(Number(m.visaPokok)||0)+(Number(m.asuransiPokok)||0)+(Number(m.asuransiTipsLocalGuide)||0)+(Number(m.handlingPerlengkapan)||0)+(Number(m.visaAsuransi)||0);
-  const _roomAmt = (m) => _hargaFinal ? Math.max((Number(m.expectedTotal)||0) - (Number(m.ppn)||0) - _mExtras(m), 0) : (Number(m.roomPrice) || 0);
+  const _roomAmt = (m) => _hargaFinal ? Math.max((Number(m.expectedTotal)||0) + (Number(m.refundCutPokok)||0) - (Number(m.ppn)||0) - _mExtras(m), 0) : (Number(m.roomPrice) || 0);
   const _grupKamar = (famResolved && famMembers.length)
     ? Object.values(famMembers.reduce((acc, m) => {
         const rt = String(m.roomType || passenger?.room_type || '').trim() || 'Room';
@@ -366,6 +371,7 @@ export default async function PublicInvoicePage({ params }) {
   // Biaya tambahan di luar paket (jadwal ulang visa, translate, dll) — ditagihkan, bukan potongan.
   for (const ad of famAddonItems) if (Number(ad.amount) > 0) tourItems.push({ label: ad.type, amount: Number(ad.amount), detail: 'biaya tambahan' });
   if (discountReal > 0) tourItems.push({ label: 'Diskon', amount: -discountReal, detail: 'potongan' });
+  if (refundCutPokok > 0) tourItems.push({ label: 'Biaya dibatalkan (sudah dikembalikan)', amount: -refundCutPokok, detail: 'refund' });
   // KHASANAH: PPN 1,1% atas paket tour (Umroh Plus, berangkat Okt 2026+). Ditagihkan.
   if (ppnReal > 0) tourItems.push({ label: `PPN 1,1% (Paket Tour${ppnLabelReal ? ' ' + ppnLabelReal : ''})`, amount: ppnReal, detail: 'pajak' });
   const tourTotal = tourItems.reduce((s2, it) => s2 + (Number(it.amount) || 0), 0);
@@ -555,6 +561,16 @@ export default async function PublicInvoicePage({ params }) {
                   <div key={i} className="flex justify-between">
                     <span>✓ {p.type}{p.paid_at ? ` · ${fmtDate(p.paid_at)}` : ''}</span>
                     <span className="font-semibold">{fmtRupiah(p.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {refundItems.length > 0 && (
+              <div className="ml-3 text-xs text-rose-700 space-y-0.5 bg-white/50 rounded p-2">
+                {refundItems.map((r, i) => (
+                  <div key={i} className="flex justify-between">
+                    <span>↩ Refund {partialReasonLabel(r.reason)}{r.date ? ` · ${fmtDate(r.date)}` : ''}</span>
+                    <span className="font-semibold">-{fmtRupiah(r.amount)}</span>
                   </div>
                 ))}
               </div>

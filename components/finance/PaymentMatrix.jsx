@@ -14,12 +14,14 @@ import DiscountPanel from '@/components/finance/DiscountPanel';
 import { useWaManual } from '@/components/wa/WaManualProvider';
 import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import PaxSearch, { matchesName } from '@/components/common/PaxSearch';
+import { billCut, partialReasonLabel, refundedTotal } from '@/lib/utils/partial-refund';
 
 export default function PaymentMatrix({
   brand = '',
   tripId,
   passengers = [],
   paymentsByPassenger = {},
+  refundsByPassenger = {},
   template = {},
   scheduleDue = {},
   scheduleAmount = {},
@@ -183,8 +185,9 @@ export default function PaymentMatrix({
   const paxExpectedMap = {};
   for (const p of passengers) {
     const pays = paymentsByPassenger[p.id] || [];
-    const totalPaid = pays.reduce((s, x) => s + (x.amount || 0), 0);
-    const expectedTotal = expectedPerPassenger(p, breakdown, pays, brand) + ppnFor(p);
+    const rf = refundsByPassenger[String(p.id)] || [];
+    const totalPaid = pays.reduce((s, x) => s + (x.amount || 0), 0) - refundedTotal(rf);
+    const expectedTotal = expectedPerPassenger(p, breakdown, pays, brand) - billCut(rf) + ppnFor(p);
     paxExpectedMap[p.id] = {
       expectedTotal,
       totalPaid,
@@ -235,11 +238,13 @@ export default function PaymentMatrix({
             {shownPassengers.map((p, idx) => {
               const c = p.customers || {};
               const pays = paymentsByPassenger[p.id] || [];
-              const totalPaid = pays.reduce((s, x) => s + (x.amount || 0), 0);
+              const refunds = refundsByPassenger[String(p.id)] || [];
+              const refunded = refundedTotal(refunds);
+              const totalPaid = pays.reduce((s, x) => s + (x.amount || 0), 0) - refunded; // bersih dari refund sebagian
               const isExpanded = expandedRow === p.id;
 
               const mainExpected = mainExpectedPerPassenger(p, breakdown, brand);
-              const baseExpected = expectedPerPassenger(p, breakdown, pays, brand);
+              const baseExpected = expectedPerPassenger(p, breakdown, pays, brand) - billCut(refunds);
               const ppn = ppnFor(p);
               const expectedTotal = baseExpected + ppn; // incl PPN, konsisten dgn invoice
               const optionalPaid = baseExpected - mainExpected; // optional TANPA PPN
@@ -352,6 +357,9 @@ export default function PaymentMatrix({
                       {discount > 0 && (
                         <p className="text-[10px] text-amber-700 font-semibold">(setelah diskon)</p>
                       )}
+                      {refunded > 0 && (
+                        <p className="text-[10px] text-rose-700 font-semibold" title={`Masuk ${fmtRupiah(totalPaid + refunded)}, sudah direfund ${fmtRupiah(refunded)}`}>↩ refund -{fmtRupiah(refunded)}</p>
+                      )}
                       {remaining > 0 && (
                         <p className="text-[10px] text-amber-700 font-semibold">Sisa: {fmtRupiah(remaining)}</p>
                       )}
@@ -417,6 +425,19 @@ export default function PaymentMatrix({
                                 </div>
                               );
                             })}
+                          </div>
+                        )}
+
+                        {refunds.length > 0 && (
+                          <div className="space-y-1.5 mt-1.5">
+                            {refunds.map((r) => (
+                              <div key={r.id} className="flex items-start gap-2 p-2 bg-rose-50 rounded border border-rose-200 text-xs">
+                                <span className="font-bold text-rose-700 min-w-16">↩ Refund</span>
+                                <span className="font-semibold text-rose-700 min-w-24">-{fmtRupiah(r.refund_amount)}</span>
+                                {(r.processed_at || r.approved_at) && <span className="text-slate-500">{fmtDate(r.processed_at || r.approved_at)}</span>}
+                                <span className="flex-1 text-slate-600">{partialReasonLabel(r.reason)}{r.reason_detail ? ` · ${r.reason_detail}` : ''}</span>
+                              </div>
+                            ))}
                           </div>
                         )}
 

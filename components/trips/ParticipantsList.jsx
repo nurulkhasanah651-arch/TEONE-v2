@@ -11,6 +11,7 @@ import { addParticipant, updateParticipant, removeParticipant } from '@/lib/acti
 import { fmtRupiah, fmtDate, calcAge, passportStatus } from '@/lib/utils/format';
 import TransferPassengerButton from './TransferPassengerButton';
 import RefundPassengerButton from './RefundPassengerButton';
+import PartialRefundButton from './PartialRefundButton';
 import PesertaAccessButton from './PesertaAccessButton';
 
 const ROOM_TYPES = ['Single', 'Twin', 'Double', 'Triple', 'Quad', 'Family', 'Child No Bed', 'Infant', 'Land Tour Quad', 'Land Tour Triple', 'Land Tour Double', 'Land Tour Single', 'Land Tour Only'];
@@ -20,6 +21,7 @@ export default function ParticipantsList(props) {
   const participants = Array.isArray(props?.participants) ? props.participants.filter(Boolean) : [];
   const allTrips = Array.isArray(props?.allTrips) ? props.allTrips.filter(Boolean) : [];
   const familyGroups = Array.isArray(props?.familyGroups) ? props.familyGroups.filter(Boolean) : [];
+  const partialRefunds = (props?.partialRefunds && typeof props.partialRefunds === 'object') ? props.partialRefunds : {};
   const mitraList = Array.isArray(props?.mitraList) ? props.mitraList.filter(Boolean) : [];
 
   const [showForm, setShowForm] = useState(false);
@@ -225,6 +227,7 @@ export default function ParticipantsList(props) {
                     />
                     {/* R192d: pass FULL passenger object (bukan separate props) — fix crash */}
                     <TransferPassengerButton passenger={p} allTrips={allTrips} />
+                    <PartialRefundButton passenger={p} refunds={partialRefunds[String(p.id)] || []} />
                     <RefundPassengerButton passenger={p} />
                     <button onClick={() => handleRemove(p.id, fullName)} disabled={pending} className="text-xs px-2 py-1 rounded bg-red-100 hover:bg-red-200 text-red-700 font-bold disabled:opacity-50">🗑 Hapus</button>
                   </div>

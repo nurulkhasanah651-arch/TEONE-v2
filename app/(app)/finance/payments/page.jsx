@@ -4,6 +4,7 @@
 
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { billCut, fetchPartialRefunds, isPokokType, partialByPassenger, refundedTotal } from '@/lib/utils/partial-refund';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import PaymentChecklistTable from '@/components/finance/PaymentChecklistTable';
@@ -42,6 +43,8 @@ export default async function PaymentsListPage() {
   // R215y⁴: FILTER payment yg belum di-transfer (defensive — kalau column gak ada, treat as false)
   const payments = allPayments.filter((p) => p.is_transferred !== true);
 
+  // Refund sebagian: mengurangi yang dibayar (payment aslinya tetap utuh utk cash in).
+  const refundsOf = partialByPassenger(await fetchPartialRefunds(supabase));
   const paidByPassenger = {};
   const paymentsByPax = {};
   for (const p of payments) {
@@ -67,9 +70,9 @@ export default async function PaymentsListPage() {
     // - kalau kosong/0 → fallback proyeksi harga kamar master (+ addons − diskon), biar tidak 0
     const priceFixed = Number(p.price_paid) || 0;
     const exp = priceFixed > 0
-      ? priceFixed
-      : expectedPerPassenger(p, breakdownByTrip[p.trip_id], paymentsByPax[p.id] || [], _brand);
-    const paid = paidByPassenger[p.id] || 0;
+      ? priceFixed - billCut(refundsOf[String(p.id)], (t) => isPokokType(t, _brand === 'khasanah'))
+      : expectedPerPassenger(p, breakdownByTrip[p.trip_id], paymentsByPax[p.id] || [], _brand) - billCut(refundsOf[String(p.id)]);
+    const paid = (paidByPassenger[p.id] || 0) - refundedTotal(refundsOf[String(p.id)]);
     byTrip[p.trip_id].expected += exp;
     byTrip[p.trip_id].paid += paid;
     byTrip[p.trip_id].paxCount++;

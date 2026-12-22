@@ -10,6 +10,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all';
 import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { statusCfg } from '@/lib/utils/trip-status';
 import DownloadButtons from '@/components/common/DownloadButtons';
+import { fetchPartialRefunds, projectionOffset, withPartialHpp } from '@/lib/utils/partial-refund';
 import { computeIncomeProjection } from '@/lib/utils/price-breakdown';
 import { airlineHangusFromEstimate } from '@/lib/utils/cancelled-hangus';
 
@@ -44,7 +45,7 @@ export default async function CashflowListPage({ searchParams }) {
 
   const [tripsRes, itemsRes, passengersRes, landtourRes, accRes, estRes] = await Promise.all([
     supabase.from('trips').select('id, kode_trip, name, status, departure, quota, sold, price_breakdown, visa_requirement').order('departure', { ascending: true }),
-    supabase.from('trip_finance_items').select('trip_id, item_type, total_amount'),
+    supabase.from('trip_finance_items').select('id, trip_id, item_type, total_amount'),
     fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, transfer_status, refund_status, room_type, age_type, price_paid, discount_amount, include_visa, include_asuransi, visa_ready, visa_type')),
     // R215c — fetch Landtour vendor untuk "Operated by"
     supabase.from('trip_finance_items')
@@ -57,7 +58,7 @@ export default async function CashflowListPage({ searchParams }) {
   ]);
 
   const trips = tripsRes.data || [];
-  const items = itemsRes.data || [];
+  const items = await withPartialHpp(supabase, itemsRes.data || [], 'id, trip_id, item_type, total_amount');
   const allPassengers = passengersRes || [];
   const hppItemsForOperator = landtourRes.data || [];
 
@@ -150,6 +151,14 @@ export default async function CashflowListPage({ searchParams }) {
     byTrip[it.trip_id].itemCount++;
     if (it.item_type === 'income') byTrip[it.trip_id].manualIncome += it.total_amount || 0;
     if (it.item_type === 'hpp') byTrip[it.trip_id].hpp += it.total_amount || 0;
+  }
+  // Refund sebagian: cash out-nya sudah di HPP "Refund". Uang yang tidak pernah ada di proyeksi
+  // (kelebihan transfer) dicatat juga di income, sama dengan halaman detail.
+  {
+    const activeIds = new Set(Object.values(activePaxByTrip).flat().map(String));
+    for (const r of await fetchPartialRefunds(supabase)) {
+      if (byTrip[r.trip_id]) byTrip[r.trip_id].manualIncome += projectionOffset([r], (pid) => activeIds.has(pid));
+    }
   }
   // Cash in/out manual (Accounting) → cash in masuk income, cash out masuk HPP
   for (const a of (accRes.data || [])) {

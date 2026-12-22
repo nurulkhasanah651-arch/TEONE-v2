@@ -10,6 +10,7 @@ import { getManualTransfers } from '@/lib/shop/data';
 import PaymentReminderPanel from '@/components/finance/PaymentReminderPanel';
 import TourTemplateManager from '@/components/finance/TourTemplateManager';
 import { getTourTemplates } from '@/lib/actions/tour-templates';
+import { fetchPartialRefunds, projectionOffset, withPartialHpp } from '@/lib/utils/partial-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export default async function FinancePage() {
 
   const [tripsRes, itemsRes, pnrRes, paxRes, accRes] = await Promise.all([
     supabase.from('trips').select('id, status, price_breakdown, visa_requirement'),
-    supabase.from('trip_finance_items').select('trip_id, item_type, total_amount'),
+    supabase.from('trip_finance_items').select('id, trip_id, item_type, total_amount'),
     supabase.from('flight_inventory').select('id', { count: 'exact', head: true }),
     fetchAll(() => supabase.from('trip_passengers').select('id, trip_id, room_type, price_paid, age_type, discount_amount, include_visa, include_asuransi, visa_ready, visa_type')),
     supabase.from('accounting_entries').select('type, amount'),
@@ -32,13 +33,15 @@ export default async function FinancePage() {
     const mt = await getManualTransfers({ limit: 150 });
     manualPendingCount = mt.filter((r) => r.manual_status === 'pending' && r.status !== 'paid').length;
   } catch {}
-  const items = itemsRes.data || [];
+  const items = await withPartialHpp(supabase, itemsRes.data || [], 'id, trip_id, item_type, total_amount');
   const allPax = paxRes || [];
   const totalTrips = trips.length;
   const totalPNR = pnrRes.count ?? 0;
 
   // Manual income/hpp dari trip_finance_items
-  const manualIncome = items.filter((i) => i.item_type === 'income').reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
+  // + refund sebagian yang uangnya di luar proyeksi (kelebihan transfer): cash out-nya ada di HPP "Refund".
+  const manualIncome = items.filter((i) => i.item_type === 'income').reduce((s, i) => s + (Number(i.total_amount) || 0), 0)
+    + projectionOffset(await fetchPartialRefunds(supabase));
   const hppItemsTotal = items.filter((i) => i.item_type === 'hpp').reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
   // Cash in/out manual (Accounting) ikut proyeksi: in -> income, out -> HPP
   const accEntries = accRes.data || [];
