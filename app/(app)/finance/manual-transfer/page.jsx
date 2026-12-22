@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { getManualTransfers } from '@/lib/shop/data';
 import SignedFileLink from '@/components/common/SignedFileLink';
 import ManualTransferActions from '@/components/finance/ManualTransferActions';
+import { toWIBDate } from '@/lib/utils/payment-date';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +54,7 @@ export default async function ManualTransferFinancePage() {
                     )}
                   </div>
                 </div>
-                <ManualTransferActions bookingId={b.id} />
+                <ManualTransferActions bookingId={b.id} defaultDate={toWIBDate(b.proof_submitted_at)} />
               </div>
             ))}
           </div>

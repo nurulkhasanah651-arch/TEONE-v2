@@ -4,18 +4,26 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import { approveManualTransfer, rejectManualTransfer } from '@/lib/actions/shop-manual-transfer';
 
-export default function ManualTransferActions({ bookingId }) {
+export default function ManualTransferActions({ bookingId, defaultDate }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
+  const { askPayment, paymentPrompt } = usePaymentDatePrompt();
 
-  function approve() {
-    if (!confirm('Approve bukti transfer ini? Peserta akan otomatis masuk Master Trip & checklist payment finance.')) return;
+  async function approve() {
+    const pay = await askPayment({
+      title: 'Approve bukti transfer ini?',
+      message: 'Peserta akan otomatis masuk Master Trip & checklist payment finance.',
+      defaultDate,
+      submitLabel: 'Approve',
+    });
+    if (!pay) return;
     startTransition(async () => {
-      const r = await approveManualTransfer(bookingId);
+      const r = await approveManualTransfer(bookingId, pay.date);
       if (r?.error) { alert('Error: ' + r.error); return; }
       router.refresh();
     });
@@ -58,6 +66,7 @@ export default function ManualTransferActions({ bookingId }) {
         className="px-4 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 text-xs font-bold">
         ✕ Tolak
       </button>
+      {paymentPrompt}
     </div>
   );
 }
