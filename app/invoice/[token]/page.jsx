@@ -55,9 +55,13 @@ function labelKamar(rt) {
   return kapital(l);
 }
 
+// 'approved' = di-approve dari /invoices, 'verified' = dari halaman detail invoice.
+const isAccepted = (s) => s === 'approved' || s === 'verified';
+
 const STATUS_BADGE = {
   draft: { label: 'Draft', color: 'bg-slate-200 text-slate-700' },
   sent: { label: 'Belum Dibayar', color: 'bg-amber-100 text-amber-800' },
+  partial: { label: 'Dibayar Sebagian', color: 'bg-blue-100 text-blue-800' },
   paid: { label: '✅ LUNAS', color: 'bg-green-100 text-green-800' },
   overdue: { label: '⚠ Overdue', color: 'bg-red-100 text-red-800' },
   cancelled: { label: 'Cancelled', color: 'bg-slate-100 text-slate-500' },
@@ -382,7 +386,7 @@ export default async function PublicInvoicePage({ params }) {
 
   // Sisa untuk invoice ini
   const totalPaidThisInvoice = (payments || [])
-    .filter((p) => p.status === 'verified')
+    .filter((p) => isAccepted(p.status))
     .reduce((s, p) => s + Number(p.amount || 0), 0);
   const sisaInvoice = Math.max(Number(inv.amount || 0) - totalPaidThisInvoice, 0);
   let allInAmount = 0;
@@ -626,7 +630,7 @@ export default async function PublicInvoicePage({ params }) {
             <div className="space-y-2">
               {payments.map((p) => (
                 <div key={p.id} className={`p-3 rounded border text-xs ${
-                  p.status === 'verified' ? 'bg-green-50 border-green-200' :
+                  isAccepted(p.status) ? 'bg-green-50 border-green-200' :
                   p.status === 'rejected' ? 'bg-red-50 border-red-200' :
                   'bg-amber-50 border-amber-200'
                 }`}>
@@ -637,11 +641,11 @@ export default async function PublicInvoicePage({ params }) {
                     </div>
                     <div className="text-right">
                       <span className={`text-[10px] font-bold uppercase ${
-                        p.status === 'verified' ? 'text-green-700' :
+                        isAccepted(p.status) ? 'text-green-700' :
                         p.status === 'rejected' ? 'text-red-700' :
                         'text-amber-700'
                       }`}>
-                        {p.status === 'verified' ? '✓ Diverifikasi' :
+                        {isAccepted(p.status) ? '✓ Diverifikasi' :
                          p.status === 'rejected' ? '✕ Ditolak' :
                          '⏳ Menunggu Verifikasi'}
                       </span>

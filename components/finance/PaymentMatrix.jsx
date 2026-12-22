@@ -5,7 +5,7 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { toggleMilestone, updatePaymentAmount, updatePaymentNotes, settlePelunasanAll } from '@/lib/actions/payments';
+import { addTransfer, deletePayment, toggleMilestone, updatePaymentAmount, updatePaymentNotes, settlePelunasanAll } from '@/lib/actions/payments';
 import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { deriveMilestones, expectedPerPassenger, mainExpectedPerPassenger, paxRoomKey } from '@/lib/utils/price-breakdown';
 import { tourPpnReg } from '@/lib/utils/umroh-plus';
@@ -45,7 +45,7 @@ export default function PaymentMatrix({
   for (const pid in paymentsByPassenger) {
     paymentLookup[pid] = {};
     for (const p of paymentsByPassenger[pid]) {
-      paymentLookup[pid][p.type] = p;
+      (paymentLookup[pid][p.type] ||= []).push(p); // 1 milestone bisa beberapa transfer
     }
   }
 
@@ -121,14 +121,24 @@ export default function PaymentMatrix({
   }
 
   // Catat pembayaran milestone: NOMINAL (default template, bisa diubah) + TANGGAL payment.
-  async function handleCreate(passengerId, nm, m) {
+  // additional = transfer berikutnya di milestone yang sudah terisi.
+  async function handleCreate(passengerId, nm, m, additional = false) {
     const pay = await askPayment({
-      title: `Catat ${m.label} — ${nm || 'peserta'}`,
-      amount: m.amount || 0,
+      title: `${additional ? 'Transfer tambahan' : 'Catat'} ${m.label} — ${nm || 'peserta'}`,
+      amount: additional ? '' : (m.amount || 0),
     });
     if (!pay) return;
     startTransition(async () => {
-      const result = await toggleMilestone(passengerId, tripId, m.key, pay.amount, pay.date);
+      const result = await addTransfer(passengerId, tripId, m.key, pay.amount, pay.date, { additional });
+      if (result?.error) alert(result.error);
+      router.refresh();
+    });
+  }
+
+  function handleDeleteTransfer(py, nm) {
+    if (!confirm(`Hapus ${py.type} ${fmtRupiah(py.amount)}${py.paid_at ? ` tanggal ${fmtDate(py.paid_at)}` : ''} milik ${nm || 'peserta'}?\n\nCash in di tanggal itu ikut berkurang.`)) return;
+    startTransition(async () => {
+      const result = await deletePayment(py.id, tripId);
       if (result?.error) alert(result.error);
       router.refresh();
     });
@@ -158,7 +168,7 @@ export default function PaymentMatrix({
 
   const summary = {};
   for (const m of milestones) {
-    summary[m.key] = passengers.filter((p) => paymentLookup[p.id]?.[m.key]).length;
+    summary[m.key] = passengers.filter((p) => paymentLookup[p.id]?.[m.key]?.length).length;
   }
 
   const sourceColor = {
@@ -285,9 +295,12 @@ export default function PaymentMatrix({
                       </button>
                     </td>
                     {milestones.map((m) => {
-                      const payment = paymentLookup[p.id]?.[m.key];
-                      const isPaid = !!payment;
-                      const isEditing = isPaid && editingCell?.passengerId === p.id && editingCell?.type === m.key;
+                      const transfers = paymentLookup[p.id]?.[m.key] || [];
+                      const payment = transfers[0];
+                      const isPaid = transfers.length > 0;
+                      const isMulti = transfers.length > 1;
+                      const cellTotal = transfers.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+                      const isEditing = isPaid && !isMulti && editingCell?.passengerId === p.id && editingCell?.type === m.key;
                       const cellBg = m.source === 'main_addon' ? 'bg-blue-50/20'
                         : m.source === 'optional_addon' ? 'bg-indigo-50/20'
                         : (m.source === 'custom' || m.source === 'template_custom') ? 'bg-purple-50/20'
@@ -304,12 +317,14 @@ export default function PaymentMatrix({
                             />
                           ) : (
                             <button
-                              onClick={() => (isPaid ? handleToggle(p.id, m.key, m.amount) : handleCreate(p.id, c.name, m))}
+                              onClick={() => (isMulti ? setExpandedRow(p.id) : isPaid ? handleToggle(p.id, m.key, m.amount) : handleCreate(p.id, c.name, m))}
                               disabled={pending}
                               className={`w-10 h-8 rounded font-bold text-sm transition-colors disabled:opacity-50 ${
                                 isPaid ? 'bg-green-500 hover:bg-green-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-400'
                               }`}
-                              title={isPaid
+                              title={isMulti
+                                ? `${transfers.map((x) => `${fmtRupiah(x.amount)}${x.paid_at ? ` · ${fmtDate(x.paid_at)}` : ''}`).join('\n')}\nKlik untuk lihat / hapus per transfer`
+                                : isPaid
                                 ? `Lunas: ${fmtRupiah(payment.amount)}${payment.paid_at ? ` · payment ${fmtDate(payment.paid_at)}` : ''}`
                                 : m.isOptional
                                   ? `Opt-in: klik untuk add ${m.label} (${fmtRupiah(m.amount)}) ke expected peserta ini`
@@ -330,15 +345,23 @@ export default function PaymentMatrix({
                           )}
                           {isPaid && !isEditing && (
                             <p
-                              onClick={() => setEditingCell({ passengerId: p.id, paymentId: payment.id, type: m.key })}
+                              onClick={() => (isMulti ? setExpandedRow(p.id) : setEditingCell({ passengerId: p.id, paymentId: payment.id, type: m.key }))}
                               className="text-[10px] text-slate-500 mt-0.5 cursor-pointer hover:text-brand-600 hover:underline"
-                              title="Klik untuk edit nominal"
+                              title={isMulti ? 'Klik untuk lihat per transfer' : 'Klik untuk edit nominal'}
                             >
-                              {fmtRupiah(payment.amount)}
+                              {fmtRupiah(cellTotal)}
+                              {isMulti && <span className="block text-[9px] font-semibold text-brand-600">{transfers.length} transfer</span>}
                             </p>
                           )}
-                          {payment?.notes && !isEditing && (
-                            <span className="inline-block text-[9px] mt-0.5" title={payment.notes}>📝</span>
+                          {isPaid && !isEditing && (
+                            <button type="button" onClick={() => handleCreate(p.id, c.name, m, true)} disabled={pending}
+                              className="block mx-auto text-[9px] text-brand-600 hover:underline disabled:opacity-50"
+                              title={`Tambah transfer lain untuk ${m.label}, dengan tanggalnya sendiri`}>
+                              + transfer
+                            </button>
+                          )}
+                          {transfers.some((x) => x.notes) && !isEditing && (
+                            <span className="inline-block text-[9px] mt-0.5" title={transfers.map((x) => x.notes).filter(Boolean).join('\n')}>📝</span>
                           )}
                         </td>
                       );
@@ -392,7 +415,16 @@ export default function PaymentMatrix({
                               return (
                                 <div key={py.id} className="flex items-start gap-2 p-2 bg-white rounded border border-slate-200">
                                   <span className="text-xs font-bold text-brand-700 min-w-16">{py.type}</span>
-                                  <span className="text-xs font-semibold text-green-700 min-w-24">{fmtRupiah(py.amount)}</span>
+                                  {editingCell?.paymentId === py.id && editingCell?.inDetail ? (
+                                    <input autoComplete="off" type="number" min="0" autoFocus defaultValue={py.amount || 0}
+                                      onBlur={(e) => handleSaveAmount(py.id, e.target.value)}
+                                      onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') setEditingCell(null); }}
+                                      className="w-24 px-1 py-0.5 border border-brand-500 rounded text-xs" />
+                                  ) : (
+                                    <button type="button" title="Klik untuk edit nominal"
+                                      onClick={() => setEditingCell({ paymentId: py.id, inDetail: true })}
+                                      className="text-xs font-semibold text-green-700 min-w-24 text-left hover:underline">{fmtRupiah(py.amount)}</button>
+                                  )}
                                   {py.paid_at && <span className="text-xs text-slate-500">{fmtDate(py.paid_at)}</span>}
                                   <div className="flex-1">
                                     {isEditingThisNote ? (
@@ -414,6 +446,8 @@ export default function PaymentMatrix({
                                       </p>
                                     )}
                                   </div>
+                                  <button type="button" onClick={() => handleDeleteTransfer(py, c.name)} disabled={pending}
+                                    className="text-xs px-1.5 py-0.5 rounded bg-red-50 hover:bg-red-100 text-red-700 disabled:opacity-50" title="Hapus transfer ini">🗑</button>
                                 </div>
                               );
                             })}
@@ -430,7 +464,7 @@ export default function PaymentMatrix({
                             paymentTemplate={template}
                             scheduleDue={scheduleDue}
                             scheduleAmount={scheduleAmount}
-                            paidMilestones={pays.map((py) => py.type)}
+                            paidMilestones={[...new Set(pays.map((py) => py.type))]}
                             familyGroup={fg}
                             familyMembers={familyMembers}
                             expectedTotal={expectedTotal}

@@ -19,6 +19,7 @@ function fmtDate(s) {
 const STATUS_BADGE = {
   draft:     { label: 'Draft',         color: 'bg-slate-100 text-slate-700' },
   sent:      { label: 'Sent',          color: 'bg-amber-100 text-amber-800' },
+  partial:   { label: 'Sebagian',      color: 'bg-blue-100 text-blue-800' },
   paid:      { label: '✅ Paid',       color: 'bg-green-100 text-green-800' },
   overdue:   { label: '⚠ Overdue',     color: 'bg-red-100 text-red-800' },
   cancelled: { label: 'Cancelled',     color: 'bg-slate-100 text-slate-500' },

@@ -12,6 +12,54 @@ import { todayWIB } from '@/lib/utils/payment-date';
 
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 
+// Milestone sudah terisi: server minta finance memilih dulu (belum ada yang ditulis).
+//   const { withChoice, choicePrompt } = usePaymentChoice();
+//   const r = await withChoice((onExisting) => approve(id, { onExisting })); // null = batal
+export function usePaymentChoice() {
+  const [req, setReq] = useState(null);
+  const resolver = useRef(null);
+
+  const withChoice = useCallback(async (run) => {
+    const r = await run(null);
+    if (!r?.needs_choice) return r;
+    const choice = await new Promise((resolve) => {
+      resolver.current?.(null);
+      resolver.current = resolve;
+      setReq({ message: r.error });
+    });
+    return choice ? run(choice) : null;
+  }, []);
+
+  function finish(choice) {
+    resolver.current?.(choice);
+    resolver.current = null;
+    setReq(null);
+  }
+
+  const choicePrompt = req ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Milestone ini sudah terisi"
+      onKeyDown={(e) => { if (e.key === 'Escape') finish(null); }}>
+      <div className="w-full max-w-sm bg-white rounded-xl shadow-xl p-5 space-y-3 text-left font-normal normal-case">
+        <p className="font-bold text-brand-700">Milestone ini sudah terisi</p>
+        <p className="text-xs text-slate-600 whitespace-pre-line">{req.message}</p>
+        <button type="button" autoFocus onClick={() => finish('add')}
+          className="w-full px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-bold">
+          Transfer tambahan
+          <span className="block text-[11px] font-normal">Dicatat sebagai transfer baru di tanggalnya sendiri</span>
+        </button>
+        <button type="button" onClick={() => finish('same')}
+          className="w-full px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold">
+          Payment yang sama
+          <span className="block text-[11px] font-normal">Catatan yang sudah ada tidak diubah</span>
+        </button>
+        <button type="button" onClick={() => finish(null)} className="w-full text-xs text-slate-500 hover:underline">Batal</button>
+      </div>
+    </div>
+  ) : null;
+
+  return { withChoice, choicePrompt };
+}
+
 export function usePaymentDatePrompt() {
   const [req, setReq] = useState(null);
   const resolver = useRef(null);
