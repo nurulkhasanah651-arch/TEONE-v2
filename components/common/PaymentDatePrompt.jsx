@@ -68,12 +68,12 @@ function PaymentDateDialog({ req, onChange, onCancel, onSubmit }) {
         )}
 
         <label className="block">
-          <span className="text-xs font-semibold text-slate-700 block mb-1">Tanggal payment</span>
+          <span className="text-xs font-semibold text-slate-700 block mb-1">{req.dateLabel || 'Tanggal payment'}</span>
           <input autoComplete="off" autoFocus type="date" required max={today} value={req.date}
             onChange={(e) => onChange({ date: e.target.value })}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
           <span className="text-[11px] text-slate-500 block mt-1">
-            Isi tanggal uang masuk sesuai mutasi. Cash In tercatat di tanggal ini.
+            {req.dateHint || 'Isi tanggal uang masuk sesuai mutasi. Cash In tercatat di tanggal ini.'}
           </span>
         </label>
 

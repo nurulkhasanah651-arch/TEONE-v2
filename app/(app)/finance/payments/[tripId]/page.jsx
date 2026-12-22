@@ -14,6 +14,7 @@ import DownloadButtons from '@/components/common/DownloadButtons';
 import DeliverySection from '@/components/checklist/DeliverySection';
 import { expectedPerPassenger } from '@/lib/utils/price-breakdown';
 import { getPicScope } from '@/lib/auth/pic-scope';
+import { billCut, fetchPartialRefunds, partialByPassenger, pokokCut, refundedTotal } from '@/lib/utils/partial-refund';
 import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
@@ -80,6 +81,9 @@ export default async function TripPaymentsPage({ params }) {
     }
   }
 
+  // Refund sebagian (peserta tetap ikut): mengurangi yang dibayar, payment aslinya tetap utuh.
+  const refundsByPassenger = partialByPassenger(await fetchPartialRefunds(supabase, { passengerIds }));
+
   let invoicesByPassenger = {};
   if (passengerIds.length > 0) {
     const { data: invs } = await supabase
@@ -132,10 +136,14 @@ export default async function TripPaymentsPage({ params }) {
   // EXPECTED per peserta: price_paid kalau sudah diisi, kalau 0 fallback proyeksi harga kamar (SINKRON list)
   const paxExpected = (p) => {
     const fixed = Number(p.price_paid) || 0;
-    return fixed > 0 ? fixed : expectedPerPassenger(p, breakdown, paymentsByPassenger[p.id] || [], _brand);
+    const rf = refundsByPassenger[String(p.id)];
+    return fixed > 0
+      ? fixed - pokokCut(rf, { breakdown, khasanah: _brand === 'khasanah' })
+      : expectedPerPassenger(p, breakdown, paymentsByPassenger[p.id] || [], _brand) - billCut(rf);
   };
   const totalExpected = passengers.reduce((s, p) => s + paxExpected(p), 0);
-  const totalPaid = Object.values(paymentsByPassenger).flat().reduce((s, p) => s + (p.amount || 0), 0);
+  const totalPaid = Object.values(paymentsByPassenger).flat().reduce((s, p) => s + (p.amount || 0), 0)
+    - refundedTotal(Object.values(refundsByPassenger).flat());
   const progress = totalExpected > 0 ? Math.round((totalPaid / totalExpected) * 100) : 0;
   const templateTotal = Object.values(template).reduce((s, v) => s + (+v || 0), 0);
 
@@ -143,7 +151,7 @@ export default async function TripPaymentsPage({ params }) {
 
   const invoiceRows = passengersWithCustomers.map((p) => {
     const pays = paymentsByPassenger[p.id] || [];
-    const totalBayar = pays.reduce((s, x) => s + (x.amount || 0), 0);
+    const totalBayar = pays.reduce((s, x) => s + (x.amount || 0), 0) - refundedTotal(refundsByPassenger[String(p.id)]);
     const expP = paxExpected(p);
     const sisa = expP - totalBayar;
     return {
@@ -240,6 +248,7 @@ export default async function TripPaymentsPage({ params }) {
         tripId={tripId}
         passengers={passengersWithCustomers}
         paymentsByPassenger={paymentsByPassenger}
+        refundsByPassenger={refundsByPassenger}
         template={template}
         scheduleDue={scheduleDue}
         scheduleAmount={scheduleAmount}

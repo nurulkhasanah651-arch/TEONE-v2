@@ -22,6 +22,7 @@ import ManifestPdfButton from '@/components/common/ManifestPdfButton';
 import RoomlistDownloadButton from '@/components/common/RoomlistDownloadButton';
 import ProyeksiIncomeSection from '@/components/finance/ProyeksiIncomeSection';
 import { getTripCrew } from '@/lib/actions/crew';
+import { billCut, fetchPartialRefunds, partialByPassenger, projectionOffset, refundedTotal } from '@/lib/utils/partial-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -104,6 +105,14 @@ export default async function CashflowDetailPage({ params }) {
   const autoCashIn = allPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
   const actualPaymentCount = allPayments.length;
 
+  // Refund sebagian. Cash out-nya sudah ada di HPP kategori "Refund"; refundOffset = bagian yang
+  // uangnya tidak pernah masuk proyeksi (mis. kelebihan transfer) → dicatat juga di income
+  // supaya profit tidak terpotong oleh uang yang memang bukan milik kita.
+  const partialRefunds = await fetchPartialRefunds(supabase, { tripId });
+  const refundsByPax = partialByPassenger(partialRefunds);
+  const activeIds = new Set(activePassengers.map((p) => String(p.id)));
+  const refundOffset = projectionOffset(partialRefunds, (pid) => activeIds.has(pid));
+
   const _brand = (() => { try { return currentBrandCode() || ''; } catch { return ''; } })();
   const proyeksi = computeIncomeProjection(activePassengers, breakdown, allPayments, _brand, { visaRequirement: trip.visa_requirement });
   const proyeksiIncome = proyeksi.total || 0;
@@ -138,7 +147,7 @@ export default async function CashflowDetailPage({ params }) {
   const accIn = accEntries.filter((e) => e.type === 'in');
   const accOut = accEntries.filter((e) => e.type === 'out');
 
-  const totalIncomeProyeksi = manualIncome + proyeksiIncome + accCashIn;
+  const totalIncomeProyeksi = manualIncome + proyeksiIncome + accCashIn + refundOffset;
   const totalIncomeReal = manualIncome + autoCashIn + accCashIn;
 
   const totalHPP = hppItems.reduce((s, i) => s + (i.total_amount || 0), 0) + accCashOut;
@@ -236,6 +245,7 @@ export default async function CashflowDetailPage({ params }) {
             extraInfo={[
               { label: 'Proyeksi Income Peserta', value: fmtMoney(proyeksiIncome) },
               { label: 'Manual Income', value: fmtMoney(manualIncome) },
+              ...(refundOffset > 0 ? [{ label: 'Dana peserta di luar harga jual (sudah di-refund)', value: fmtMoney(refundOffset) }] : []),
               { label: 'Total Income Proyeksi', value: fmtMoney(totalIncomeProyeksi) },
               { label: 'Cash In Peserta (Real)', value: fmtMoney(autoCashIn) },
               { label: 'Total HPP', value: fmtMoney(totalHPP) },
@@ -317,6 +327,7 @@ export default async function CashflowDetailPage({ params }) {
         activePassengers={activePassengers}
         breakdown={breakdown}
         paymentsByPax={paymentsByPax}
+        refundsByPax={refundsByPax}
         customers={customers}
         total={proyeksiIncome}
         byRoom={proyeksi.byRoom}
@@ -341,7 +352,11 @@ export default async function CashflowDetailPage({ params }) {
             <br />
             • Net peserta cash flow (after refund): <b>{fmtRupiah(autoCashIn - totalRefundHpp)}</b>
             <br />
-            • <span className="font-bold text-emerald-700">Sisa belum diterima: {fmtRupiah(Math.max(proyeksiIncome - autoCashIn, 0))}</span> (Proyeksi - Real)
+            • <span className="font-bold text-emerald-700">Sisa belum diterima: {fmtRupiah(Math.max((proyeksiIncome - billCut(partialRefunds)) - (autoCashIn - refundedTotal(partialRefunds)), 0))}</span> (Proyeksi - Real{partialRefunds.length > 0 ? ', setelah refund sebagian' : ''})
+            {refundOffset > 0 && (<>
+              <br />
+              • Dana peserta di luar harga jual yang sudah di-refund: <b>{fmtRupiah(refundOffset)}</b> (dicatat di Total Income dan di HPP "Refund", jadi profit tidak berubah)
+            </>)}
           </p>
         </div>
       </div>

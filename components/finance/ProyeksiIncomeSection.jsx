@@ -3,12 +3,14 @@
 // Path: components/finance/ProyeksiIncomeSection.jsx
 
 import { fmtRupiah } from '@/lib/utils/format';
+import { billCut, refundedTotal } from '@/lib/utils/partial-refund';
 import { ROOM_KEYS, MAIN_ADDONS, expectedPerPassenger, paxRoomKey, visaPriceFor } from '@/lib/utils/price-breakdown';
 
 export default function ProyeksiIncomeSection({
   activePassengers = [],
   breakdown = {},
   paymentsByPax = {},
+  refundsByPax = {},
   customers = [],
   total = 0,
   byRoom = {},
@@ -27,8 +29,10 @@ export default function ProyeksiIncomeSection({
     // Group wajib visa (TEONE) -> semua peserta diperlakukan include_visa.
     const pEff = (_grpVisa && !_isKh) ? { ...p, include_visa: true } : p;
     const expected = expectedPerPassenger(pEff, breakdown, pPays, brand);
-    const paid = pPays.reduce((s, x) => s + Number(x.amount || 0), 0);
-    const outstanding = Math.max(expected - paid, 0);
+    // Paid bersih dari refund sebagian; biaya yang batal tidak lagi ditagih.
+    const rf = refundsByPax[String(p.id)] || [];
+    const paid = pPays.reduce((s, x) => s + Number(x.amount || 0), 0) - refundedTotal(rf);
+    const outstanding = Math.max(expected - billCut(rf) - paid, 0);
     // Breakdown Visa & Asuransi per peserta (bagian dari Expected).
     const _key = paxRoomKey(pEff);
     const _isInfant = _key === 'infant';

@@ -11,6 +11,7 @@ import { statusCfg } from '@/lib/utils/trip-status';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import HPPDocumentBar from '@/components/finance/HPPDocumentBar';
 import { computeTransferRefunds } from '@/lib/utils/transfer-refund';
+import { isPartialRefund, partialByPassenger, partialReasonLabel, refundedTotal } from '@/lib/utils/partial-refund';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,7 +84,9 @@ export default async function GroupCashflowDetailPage({ params }) {
       }
     } catch (e) {}
     const ownPays = payments.filter((p) => transferredPax.some((x) => String(x.id) === String(p.passenger_id)));
-    transferRefundMap = computeTransferRefunds(transferredPax, [...ownPays, ...newPays]);
+    const partialOf = partialByPassenger(refundsRes.data || []);
+    const partialTotals = Object.fromEntries(Object.entries(partialOf).map(([pid, rows]) => [pid, refundedTotal(rows)]));
+    transferRefundMap = computeTransferRefunds(transferredPax, [...ownPays, ...newPays], partialTotals);
   }
   const tripLabel = (id) => {
     const t = transferTripMap[String(id)];
@@ -233,7 +236,7 @@ export default async function GroupCashflowDetailPage({ params }) {
   const refundDetailRows = [
     ...refunds.map((r) => ({
       passenger: r.passenger_name || '-',
-      reason: r.reason,
+      reason: isPartialRefund(r) ? `Refund sebagian: ${partialReasonLabel(r.reason)}` : r.reason,
       total_paid: r.total_paid,
       refund_amount: r.refund_amount,
       admin_fee: r.admin_fee,
@@ -357,7 +360,7 @@ export default async function GroupCashflowDetailPage({ params }) {
                   {refunds.map((r) => (
                     <tr key={r.id}>
                       <td className="px-2 py-1">{r.passenger_name || '—'}</td>
-                      <td className="px-2 py-1 text-slate-600">{r.reason}</td>
+                      <td className="px-2 py-1 text-slate-600">{isPartialRefund(r) ? `Refund sebagian: ${partialReasonLabel(r.reason)}` : r.reason}</td>
                       <td className="px-2 py-1 text-right">{fmtRupiah(r.total_paid)}</td>
                       <td className="px-2 py-1 text-right text-red-700">{fmtRupiah(r.refund_amount)}</td>
                       <td className="px-2 py-1 text-right text-emerald-700">{fmtRupiah(r.admin_fee)}</td>

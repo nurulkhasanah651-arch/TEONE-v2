@@ -11,6 +11,7 @@ import { redirect } from 'next/navigation';
 import { fmtRupiah, fmtDate, daysUntil } from '@/lib/utils/format';
 import { statusCfg, tripChecklist, effectiveSellingStatus } from '@/lib/utils/trip-status';
 import ParticipantsList from '@/components/trips/ParticipantsList';
+import { PARTIAL_PREFIX, partialByPassenger } from '@/lib/utils/partial-refund';
 import TripCrewPanel from '@/components/trips/TripCrewPanel';
 import { getTripCrew } from '@/lib/actions/crew';
 import BackupSheetPanel from '@/components/trip/BackupSheetPanel';
@@ -91,6 +92,16 @@ export default async function TripDetailPage({ params }) {
       participantsDebug = '';
     }
   }
+
+  // Refund sebagian per peserta (diajukan & sudah dibayar) untuk ditampilkan di daftar peserta.
+  let partialRefunds = {};
+  try {
+    const { data: rf } = await supabase.from('refunds')
+      .select('id, passenger_id, reason, reason_detail, refund_amount, status, created_at')
+      .eq('trip_id', id).in('status', ['pending_approval', 'approved']).like('reason', `${PARTIAL_PREFIX}%`)
+      .order('created_at', { ascending: true });
+    partialRefunds = partialByPassenger(rf || []);
+  } catch {}
 
   let familyGroups = [];
   try {
@@ -269,6 +280,7 @@ export default async function TripDetailPage({ params }) {
         participants={participants || []}
         allTrips={allTrips || []}
         familyGroups={familyGroups || []}
+        partialRefunds={partialRefunds}
         mitraList={mitraList}
       />
 
