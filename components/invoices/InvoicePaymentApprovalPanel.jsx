@@ -9,6 +9,7 @@ import { useWaManual } from '@/components/wa/WaManualProvider';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { approveInvoicePayment, rejectInvoicePayment, deleteInvoicePayment } from '@/lib/actions/invoice-payment';
+import { usePaymentChoice } from '@/components/common/PaymentDatePrompt';
 import { getSignedFileUrl } from '@/lib/actions/signed-file';
 
 function fmtRupiah(n) {
@@ -52,6 +53,7 @@ export default function InvoicePaymentApprovalPanel({ payments = [] }) {
   const [rejectReason, setRejectReason] = useState('');
   const [previewId, setPreviewId] = useState(null);
   const showWaManual = useWaManual();
+  const { withChoice, choicePrompt } = usePaymentChoice();
 
 
   const totalPendingAmount = payments.reduce(
@@ -74,14 +76,16 @@ export default function InvoicePaymentApprovalPanel({ payments = [] }) {
     }
 
     startTransition(async () => {
-      const r = await approveInvoicePayment(payment.id);
-      if (r?.error) { alert(r.error); router.refresh(); return; }
+      const r = await withChoice((onExisting) => approveInvoicePayment(payment.id, { onExisting }));
+      if (!r) return; // batal
+      if (r.error) { alert(r.error); router.refresh(); return; }
+      if (r.info) alert(r.info);
       if (r?.wa_manual) {
         // biarkan modal terbuka; refresh dijalankan saat modal ditutup
         showWaManual({ message: r.wa_message || '', phone: r.wa_phone || '', name: r.customer_name || '', title: 'Payment approved — kirim WA manual' });
         return;
       }
-      alert('✓ Payment approved!');
+      alert(r.invoice_status === 'partial' ? '✓ Payment approved! Invoice baru terbayar sebagian.' : '✓ Payment approved!');
       router.refresh();
     });
   }
@@ -116,6 +120,7 @@ export default function InvoicePaymentApprovalPanel({ payments = [] }) {
 
   return (
     <>
+    {choicePrompt}
     <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
       <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
         <div>

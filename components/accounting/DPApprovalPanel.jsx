@@ -8,6 +8,7 @@ import { useState, useEffect, useTransition } from 'react';
 import { getSignedFileUrl } from '@/lib/actions/signed-file';
 import { useRouter } from 'next/navigation';
 import { approveDPRequest, approveDPBatch, rejectDPRequest, deleteDPRequest } from '@/lib/actions/dp';
+import { usePaymentChoice } from '@/components/common/PaymentDatePrompt';
 import { useWaManual } from '@/components/wa/WaManualProvider';
 
 function fmtRupiah(n) {
@@ -83,6 +84,7 @@ export default function DPApprovalPanel({
   const [rejectReason, setRejectReason] = useState('');
   const [previewProof, setPreviewProof] = useState(null);
   const showWaManual = useWaManual();
+  const { withChoice, choicePrompt } = usePaymentChoice();
 
   const paxMap = Object.fromEntries(passengers.map((p) => [p.id, p]));
   const famMap = Object.fromEntries(familyGroups.map((f) => [f.id, f]));
@@ -129,8 +131,10 @@ export default function DPApprovalPanel({
     }
 
     startTransition(async () => {
-      const r = await approveDPRequest(req.id);
-      if (r?.error) { alert(r.error); router.refresh(); return; }
+      const r = await withChoice((onExisting) => approveDPRequest(req.id, { onExisting }));
+      if (!r) return; // batal
+      if (r.error) { alert(r.error); router.refresh(); return; }
+      if (r.info) alert(r.info);
       if (r?.wa_manual) {
         showWaManual({ message: r.wa_message || '', phone: r.wa_phone || '', name: r.customer_name || req.customer_name || '', title: 'DP approved — kirim WA manual' });
         return; // refresh saat modal ditutup
@@ -162,8 +166,10 @@ export default function DPApprovalPanel({
     )) return;
 
     startTransition(async () => {
-      const r = await approveDPBatch(reqs.map((x) => x.id));
-      if (r?.error) { alert(r.error); router.refresh(); return; }
+      const r = await withChoice((onExisting) => approveDPBatch(reqs.map((x) => x.id), { onExisting }));
+      if (!r) return; // batal
+      if (r.error) { alert(r.error); router.refresh(); return; }
+      if (r.info) alert(r.info);
       if (r?.wa_manual) {
         showWaManual({ message: r.wa_message || '', phone: r.wa_phone || '', name: r.customer_name || family?.name || '', title: 'DP approved — kirim WA manual' });
         return; // refresh saat modal ditutup
@@ -220,6 +226,7 @@ export default function DPApprovalPanel({
 
   return (
     <>
+    {choicePrompt}
     <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
       <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
         <div>

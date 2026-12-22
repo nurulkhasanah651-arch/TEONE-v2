@@ -9,7 +9,7 @@ import { useState, useTransition } from 'react';
 import InvoiceWAButton from '@/components/invoice/InvoiceWAButton';
 import { useRouter } from 'next/navigation';
 import { useWaManual } from '@/components/wa/WaManualProvider';
-import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
+import { usePaymentChoice, usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import {
   sendInvoiceWA,
   markInvoicePaidManual,
@@ -24,6 +24,7 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
   const [error, setError] = useState('');
   const showWaManual = useWaManual();
   const { askPayment, paymentPrompt } = usePaymentDatePrompt();
+  const { withChoice, choicePrompt } = usePaymentChoice();
 
 
   function handleSendWA() {
@@ -49,8 +50,10 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
     if (!pay) return;
     startTransition(async () => {
       setError('');
-      const r = await markInvoicePaidManual(invoice.id, pay.date);
-      if (r?.error) { setError(r.error); router.refresh(); return; }
+      const r = await withChoice((onExisting) => markInvoicePaidManual(invoice.id, pay.date, { onExisting }));
+      if (!r) return; // batal
+      if (r.error) { setError(r.error); router.refresh(); return; }
+      if (r.info) alert(r.info);
       if (r.wa_manual) {
         showWaManual({ message: r.wa_message, phone: r.wa_phone, name: r.customer_name, title: 'Kirim WA manual' });
         return; // refresh saat modal ditutup
@@ -70,11 +73,13 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
   }
 
   function handleApprovePayment() {
-    if (!confirm('Approve bukti pembayaran ini?\n\nInvoice akan mark sebagai PAID, receipt WA + info sisa pembayaran auto-terkirim ke peserta.')) return;
+    if (!confirm('Approve bukti pembayaran ini?\n\nTercatat di tanggal payment di bukti. Invoice jadi PAID kalau totalnya sudah cukup, receipt WA + info sisa pembayaran auto-terkirim ke peserta.')) return;
     startTransition(async () => {
       setError('');
-      const r = await approveInvoicePayment(paymentId);
-      if (r?.error) setError(r.error);
+      const r = await withChoice((onExisting) => approveInvoicePayment(paymentId, { onExisting }));
+      if (!r) return; // batal
+      if (r.error) setError(r.error);
+      else if (r.info) alert(r.info);
       router.refresh();
     });
   }
@@ -94,6 +99,7 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
   if (mode === 'payment') {
     return (
       <div className="mt-3 flex gap-2 flex-wrap">
+        {choicePrompt}
         <button
           type="button"
           onClick={handleApprovePayment}
@@ -118,6 +124,7 @@ export default function InvoiceAdminActions({ invoice, paymentId, mode = 'invoic
   // Invoice mode — main actions
   return (
     <>
+    {choicePrompt}
     <div className="bg-white rounded-xl border border-slate-200 shadow-card p-4 space-y-2">
       <p className="text-xs font-bold text-brand-700 uppercase tracking-wider">Actions</p>
       <div className="flex gap-2 flex-wrap">

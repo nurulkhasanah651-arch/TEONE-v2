@@ -8,7 +8,7 @@ import { useState, useTransition, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useWaManual } from '@/components/wa/WaManualProvider';
-import { usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
+import { usePaymentChoice, usePaymentDatePrompt } from '@/components/common/PaymentDatePrompt';
 import { todayWIB } from '@/lib/utils/payment-date';
 import {
   createInvoice, createInvoiceAsPaid, sendInvoiceWA,
@@ -32,6 +32,7 @@ function fmtDate(s) {
 const STATUS_BADGE = {
   draft:     { label: 'Draft',         color: 'bg-slate-200 text-slate-700' },
   sent:      { label: '⏳ Sent',       color: 'bg-amber-100 text-amber-800' },
+  partial:   { label: 'Sebagian',      color: 'bg-blue-100 text-blue-800' },
   paid:      { label: '💰 Lunas',      color: 'bg-green-100 text-green-800' },
   overdue:   { label: '⚠ Overdue',     color: 'bg-red-100 text-red-800' },
   cancelled: { label: 'Cancelled',     color: 'bg-slate-100 text-slate-500' },
@@ -98,6 +99,7 @@ export default function InvoicePanelForPassenger({
   const [error, setError] = useState('');
   const showWaManual = useWaManual();
   const { askPayment, paymentPrompt } = usePaymentDatePrompt();
+  const { withChoice, choicePrompt } = usePaymentChoice();
 
   const [customPerPax, setCustomPerPax] = useState(false);
   const [perPaxAmounts, setPerPaxAmounts] = useState({});
@@ -267,13 +269,14 @@ export default function InvoicePanelForPassenger({
       } : {};
 
       if (isReceipt) {
-        r = await createInvoiceAsPaid({
+        r = await withChoice((on_existing) => createInvoiceAsPaid({
           trip_id: tripId, passenger_id: passenger.id,
           customer_id: customer?.id || passenger.customer_id,
           milestone: finalMilestone, amount: totalAmt,
-          payment_date: paymentDate || null, description: receiptDesc,
+          payment_date: paymentDate || null, description: receiptDesc, on_existing,
           ...familyFields,
-        });
+        }));
+        if (!r) return; // batal
       } else {
         r = await createInvoice({
           trip_id: tripId, passenger_id: passenger.id,
@@ -286,6 +289,7 @@ export default function InvoicePanelForPassenger({
         });
       }
       if (r?.error) { setError(r.error); return; }
+      if (r?.info) alert(r.info);
 
       setMode(null); setAmount(''); setAmountPerPax(''); setDueDate('');
       setCustomMilestone(''); setCustomPerPax(false); setPerPaxAmounts({});
@@ -317,8 +321,10 @@ export default function InvoicePanelForPassenger({
     });
     if (!pay) return;
     startTransition(async () => {
-      const r = await markInvoicePaidManual(invoiceId, pay.date);
-      if (r?.error) { alert(r.error); router.refresh(); return; }
+      const r = await withChoice((onExisting) => markInvoicePaidManual(invoiceId, pay.date, { onExisting }));
+      if (!r) return; // batal
+      if (r.error) { alert(r.error); router.refresh(); return; }
+      if (r.info) alert(r.info);
       if (r?.wa_manual) {
         showWaManual({ message: r.wa_message, phone: r.wa_phone, name: r.customer_name || customer?.name, title: 'Kirim WA manual' });
         return; // refresh saat modal ditutup
@@ -351,6 +357,7 @@ export default function InvoicePanelForPassenger({
   return (
     <>
     {paymentPrompt}
+    {choicePrompt}
     <div className="mt-2">
       <button
         type="button"
