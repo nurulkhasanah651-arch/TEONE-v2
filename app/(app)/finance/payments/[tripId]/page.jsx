@@ -14,7 +14,7 @@ import DownloadButtons from '@/components/common/DownloadButtons';
 import DeliverySection from '@/components/checklist/DeliverySection';
 import { expectedPerPassenger } from '@/lib/utils/price-breakdown';
 import { getPicScope } from '@/lib/auth/pic-scope';
-import { billCut, fetchPartialRefunds, isPokokType, partialByPassenger, refundedTotal } from '@/lib/utils/partial-refund';
+import { billCut, fetchPartialRefunds, partialByPassenger, pokokCut, refundedTotal } from '@/lib/utils/partial-refund';
 import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
@@ -138,7 +138,7 @@ export default async function TripPaymentsPage({ params }) {
     const fixed = Number(p.price_paid) || 0;
     const rf = refundsByPassenger[String(p.id)];
     return fixed > 0
-      ? fixed - billCut(rf, (t) => isPokokType(t, _brand === 'khasanah'))
+      ? fixed - pokokCut(rf, { breakdown, khasanah: _brand === 'khasanah' })
       : expectedPerPassenger(p, breakdown, paymentsByPassenger[p.id] || [], _brand) - billCut(rf);
   };
   const totalExpected = passengers.reduce((s, p) => s + paxExpected(p), 0);

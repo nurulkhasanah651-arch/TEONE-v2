@@ -4,7 +4,7 @@
 
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
-import { billCut, fetchPartialRefunds, isPokokType, partialByPassenger, refundedTotal } from '@/lib/utils/partial-refund';
+import { billCut, fetchPartialRefunds, partialByPassenger, pokokCut, refundedTotal } from '@/lib/utils/partial-refund';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import PaymentChecklistTable from '@/components/finance/PaymentChecklistTable';
@@ -70,7 +70,7 @@ export default async function PaymentsListPage() {
     // - kalau kosong/0 → fallback proyeksi harga kamar master (+ addons − diskon), biar tidak 0
     const priceFixed = Number(p.price_paid) || 0;
     const exp = priceFixed > 0
-      ? priceFixed - billCut(refundsOf[String(p.id)], (t) => isPokokType(t, _brand === 'khasanah'))
+      ? priceFixed - pokokCut(refundsOf[String(p.id)], { breakdown: breakdownByTrip[p.trip_id], khasanah: _brand === 'khasanah' })
       : expectedPerPassenger(p, breakdownByTrip[p.trip_id], paymentsByPax[p.id] || [], _brand) - billCut(refundsOf[String(p.id)]);
     const paid = (paidByPassenger[p.id] || 0) - refundedTotal(refundsOf[String(p.id)]);
     byTrip[p.trip_id].expected += exp;
