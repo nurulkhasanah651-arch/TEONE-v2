@@ -6,6 +6,7 @@
 import { useState, useTransition } from 'react';
 import { addTripDocument, deleteTripDocument } from '@/lib/actions/tlmanage';
 import FileUploadInput from './FileUploadInput';
+import InventoryTicketsList from './InventoryTicketsList';
 
 const CATEGORIES = [
   { value: 'voucher', label: '🎫 Voucher Hotel/Tour' },
@@ -45,6 +46,8 @@ function docFileName(d) {
 
 export default function TripDocsSection({
   tripId, docs = [],
+  inventoryTickets = null, // e-ticket dari PNR Inventory: { files, missing }
+  brandCode = '',
   canUpload = false,
   isTL = false,
   userEmail = '',
@@ -122,6 +125,12 @@ export default function TripDocsSection({
     if (!docsByCategory[cat]) docsByCategory[cat] = [];
     docsByCategory[cat].push(d);
   }
+  // Tiket dari PNR Inventory selalu tampil di kategori Tiket Pesawat, paling atas.
+  const invFiles = inventoryTickets?.files || [];
+  const invMissing = inventoryTickets?.missing || [];
+  const hasInventory = invFiles.length > 0 || invMissing.length > 0;
+  const docGroups = Object.entries(docsByCategory).filter(([cat]) => !(hasInventory && cat === 'ticket'));
+  if (hasInventory) docGroups.unshift(['ticket', docsByCategory.ticket || []]);
 
   function getCatLabel(catKey) {
     if (catKey && catKey.startsWith('custom:')) {
@@ -136,7 +145,7 @@ export default function TripDocsSection({
         <div>
           <h2 className="font-bold text-blue-800 flex items-center gap-2">
             <span>📂</span> Dokumen Trip
-            <span className="text-xs font-semibold text-slate-600">({docs.length})</span>
+            <span className="text-xs font-semibold text-slate-600">({docs.length + invFiles.length})</span>
             {savedCount > 0 && (
               <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-green-100 text-green-700">
                 +{savedCount} baru saja
@@ -251,7 +260,7 @@ export default function TripDocsSection({
         </div>
       )}
 
-      {docs.length === 0 ? (
+      {docGroups.length === 0 ? (
         <div className="p-8 text-center text-slate-500">
           <p className="text-3xl mb-2">📂</p>
           <p className="text-sm">Belum ada dokumen untuk trip ini.</p>
@@ -260,9 +269,14 @@ export default function TripDocsSection({
         </div>
       ) : (
         <div className="divide-y divide-slate-100">
-          {Object.entries(docsByCategory).map(([cat, list]) => (
+          {docGroups.map(([cat, list]) => (
             <div key={cat} className="p-4">
               <p className="text-xs font-bold text-slate-600 uppercase tracking-wider mb-2">{getCatLabel(cat)}</p>
+              {cat === 'ticket' && hasInventory && (
+                <div className={list.length ? 'mb-3' : ''}>
+                  <InventoryTicketsList tripId={tripId} brandCode={brandCode} files={invFiles} missing={invMissing} isTL={isTL} />
+                </div>
+              )}
               <div className="space-y-1.5">
                 {list.map((d) => (
                   <div key={d.id} className="flex items-center justify-between gap-3 p-2 rounded bg-slate-50 hover:bg-slate-100 group">
