@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { getPrivateUmrohSheet, savePrivateUmrohSheet } from '@/lib/actions/private-umroh';
 import { fmtAngka, parseAngka, sheetResult } from '@/lib/private-umroh/calc';
-import { defaultOfferExcluded, defaultOfferIncluded, defaultOfferNote, rupiah } from '@/lib/private-umroh/options';
+import { defaultOfferExcluded, defaultOfferIncluded, defaultOfferNote, fmtJam, rupiah, ticketFromCity } from '@/lib/private-umroh/options';
 import OfferPdfButton from './OfferPdfButton';
 
 const inputCls = 'px-3 py-2 border border-slate-300 rounded-lg text-base sm:text-sm focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none bg-white';
@@ -24,10 +24,18 @@ function Money({ id, label, value, onChange, prefix, max, className = 'w-32' }) 
   );
 }
 
+function FareNote({ fare }) {
+  return (
+    <p className="text-xs text-slate-600 mt-1">
+      Google Flights {rupiah(fare.price)} per dewasa, {fare.airline}{fare.flights ? ` (${fare.flights})` : ''}{fare.via ? `, transit ${fare.via}` : ''}. Pergi {fare.origin} ke MED, pulang dari JED. Dicek {fmtJam(fare.checked_at)}. Cek lagi harga dan bagasinya sebelum issue.
+    </p>
+  );
+}
+
 const GROUPS = [['shared', 'Biaya rombongan, dibagi dewasa dan anak'], ['ticket', 'Tiket'], ['person', 'Biaya per orang']];
 
 export default function HppSheet({ request, phone, initial }) {
-  const [sheet, setSheet] = useState({ ...initial.sheet, custom: initial.sheet.custom || [], included: initial.sheet.included ?? defaultOfferIncluded(request.choices), excluded: initial.sheet.excluded ?? defaultOfferExcluded(request.choices), note: initial.sheet.note ?? defaultOfferNote() });
+  const [sheet, setSheet] = useState({ ...initial.sheet, custom: initial.sheet.custom || [], included: initial.sheet.included ?? defaultOfferIncluded(request.choices, initial.sheet.fare), excluded: initial.sheet.excluded ?? defaultOfferExcluded(request.choices, initial.sheet.fare), note: initial.sheet.note ?? defaultOfferNote() });
   const [base, setBase] = useState('stored');
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(initial.saved ? { at: initial.updated_at, by: initial.updated_by } : null);
@@ -66,7 +74,7 @@ export default function HppSheet({ request, phone, initial }) {
     const s = dirty || !saved ? await save() : sheet;
     if (!s) return { error: 'Simpan dulu hitungannya.' };
     const q = sheetResult(s);
-    return q.complete ? { offer: { adult: q.adult, child: q.child, infant: q.infant, total: q.total, included: s.included, excluded: s.excluded, note: s.note } } : { error: 'Lengkapi harganya dulu.' };
+    return q.complete ? { offer: { adult: q.adult, child: q.child, infant: q.infant, total: q.total, fromCity: ticketFromCity(request.choices, s.fare), included: s.included, excluded: s.excluded, note: s.note } } : { error: 'Lengkapi harganya dulu.' };
   }
 
   const line = (l) => (
@@ -90,7 +98,7 @@ export default function HppSheet({ request, phone, initial }) {
 
       {GROUPS.map(([k, title]) => {
         const rows = sheet.lines.filter((l) => (k === 'ticket' ? ['adult', 'child'].includes(l.scope) : l.scope === k));
-        return <section key={k} className="mt-4"><h4 className="text-sm font-bold text-slate-700">{title}</h4>{rows.map(line)}</section>;
+        return <section key={k} className="mt-4"><h4 className="text-sm font-bold text-slate-700">{title}</h4>{k === 'ticket' && sheet.fare && <FareNote fare={sheet.fare} />}{rows.map(line)}</section>;
       })}
 
       <section className="mt-4">

@@ -7,8 +7,8 @@ import { useSearchParams } from 'next/navigation';
 import { estimatePrivateUmroh, submitPrivateUmroh } from '@/lib/actions/private-umroh';
 import {
   ADDONS, addDays, carCount, carFor, CARS, DEFAULT_CHOICES, EXPERIENCES, FLIGHTS, HOTELS_MADINAH, HOTELS_MAKKAH,
-  INTERCITY, LIMITS, manualText, MUTHOWIF, originLabel, paxTotal, ROOM_SIZES, rupiah, seatsNeeded, stepError,
-  summaryRows, todayJakarta, tourLabel, tripNights, waMessage,
+  fmtJam, INTERCITY, LIMITS, manualText, MUTHOWIF, originLabel, paxTotal, ROOM_SIZES, rupiah, seatsNeeded, stepError,
+  summaryRows, ticketFromCity, todayJakarta, tourLabel, tripNights, waMessage,
 } from '@/lib/private-umroh/options';
 
 const TITLES = ['Mulai dari sini', 'Mau hotel bintang berapa?', 'City tour dan mobil', 'Mau ditemani siapa?', 'Mau tambah apa?', 'Cek pilihan dan isi data kamu'];
@@ -68,6 +68,16 @@ function Rows({ rows }) {
   );
 }
 
+// Asal harga tiket: dari kota customer, dari Jakarta, dan kapan dicek.
+function TicketNote({ c, ticket, className }) {
+  return (
+    <>
+      {ticket && <p className={className}>Tiket {ticket.airline}, dicek {fmtJam(ticket.checked_at)}.</p>}
+      {!c.fromJakarta && !ticketFromCity(c, ticket) && <p className={className}>Dihitung dari Jakarta. Tiket dari {originLabel(c)} dicek CS.</p>}
+    </>
+  );
+}
+
 function Estimate({ c, state, onRetry }) {
   if (state.loading) return <p className="text-sm text-slate-600">Menghitung estimasi...</p>;
   if (state.error) return <p className="text-sm text-slate-700">{state.error} <button type="button" onClick={onRetry} className="font-semibold text-orange-700 underline">Coba lagi</button></p>;
@@ -83,7 +93,8 @@ function Estimate({ c, state, onRetry }) {
       <div className="flex justify-between gap-3 border-t border-orange-200 mt-3 pt-3 text-sm">
         <span>Total {paxTotal(c)} orang</span><span className="font-bold">{rupiah(e.total)}</span>
       </div>
-      {!c.fromJakarta && <p className="text-xs text-slate-600 mt-2">Dihitung dari Jakarta. Tiket dari {originLabel(c)} dicek CS.</p>}
+      <TicketNote c={c} ticket={e.ticket} className="text-xs text-slate-600 mt-2" />
+      {state.ticketCheck && <p className="text-xs text-slate-600 mt-2">Estimasi sementara. Harga tiket terbaru dicek setelah kamu submit.</p>}
     </>
   );
 }
@@ -117,7 +128,7 @@ function FormInner({ waNumber }) {
     let r;
     try { r = await estimatePrivateUmroh(choices); } catch { r = null; }
     if (id !== run.current) return; // customer sudah pindah layar
-    setEst(r?.ok ? { loading: false, data: r.estimate, error: null } : { loading: false, data: null, error: r?.error || 'Estimasi belum bisa dihitung.' });
+    setEst(r?.ok ? { loading: false, data: r.estimate, error: null, ticketCheck: r.ticketCheck } : { loading: false, data: null, error: r?.error || 'Estimasi belum bisa dihitung.' });
   }
 
   function go(to) { moved.current = true; setError(null); setStep(to); }
@@ -169,7 +180,7 @@ function FormInner({ waNumber }) {
             <p className="text-sm text-slate-600 mt-1">per orang dewasa, total rombongan {rupiah(e.total)}</p>
             {c.children > 0 && <p className="text-sm text-slate-600">Anak {rupiah(e.child)} per anak</p>}
             {c.infants > 0 && <p className="text-sm text-slate-600">Infant {rupiah(e.infant)} per infant</p>}
-            {!c.fromJakarta && <p className="text-sm text-slate-600">Dihitung dari Jakarta. Tiket dari {originLabel(c)} dicek CS.</p>}
+            <TicketNote c={c} ticket={e.ticket} className="text-sm text-slate-600" />
           </>
         )}
         <p className="font-bold text-slate-900 mt-5">Lanjut untuk hubungi CS?</p>
@@ -177,7 +188,7 @@ function FormInner({ waNumber }) {
           <a className={primary} target="_blank" rel="noreferrer" href={`https://wa.me/${waNumber}?text=${encodeURIComponent(waMessage(name.trim(), c, e, result.id))}`}>Hubungi CS</a>
           <button type="button" className={secondary} onClick={() => { setResult(null); go(0); }}>Ubah pilihan</button>
         </div>
-        <p className="text-xs text-slate-500 mt-4">Request kamu sudah kami terima. {e.manual ? '' : 'Estimasi berlaku 3 hari. Harga final setelah CS cek tiket dan kamar.'}</p>
+        <p className="text-xs text-slate-500 mt-4">Request kamu sudah kami terima. {e.manual ? '' : e.ticket ? 'Harga tiket bisa berubah sampai di-issue. Harga final setelah CS cek tiket dan kamar.' : 'Estimasi berlaku 3 hari. Harga final setelah CS cek tiket dan kamar.'}</p>
       </div>
     );
   }
@@ -268,7 +279,7 @@ function FormInner({ waNumber }) {
       <p role="alert" className="text-sm text-red-600 mt-4 min-h-[20px]">{error}</p>
       <div className="flex gap-3 mt-2">
         {step > 0 && <button type="button" className={secondary} disabled={sending} onClick={() => go(step - 1)}>Kembali</button>}
-        <button type="submit" className={primary} disabled={sending}>{step < REVIEW ? 'Lanjut' : sending ? 'Mengirim...' : 'Submit'}</button>
+        <button type="submit" className={primary} disabled={sending}>{step < REVIEW ? 'Lanjut' : sending ? (est.ticketCheck ? 'Mengecek harga tiket...' : 'Mengirim...') : 'Submit'}</button>
       </div>
       {step === REVIEW && <p className="text-xs text-center text-slate-500 mt-3">Dengan submit, kamu setuju tim kami menghubungi lewat WhatsApp di nomor ini.</p>}
     </form>

@@ -1,6 +1,6 @@
 // Data lengkap, hitungan HPP, dan PDF untuk request dari form Umroh Private Khasanah.
 import { getPrivateUmrohOffer, getPrivateUmrohSheet } from '@/lib/actions/private-umroh';
-import { manualText, normalizeChoices, rupiah, summaryRows } from '@/lib/private-umroh/options';
+import { fmtJam, manualText, normalizeChoices, rupiah, summaryRows } from '@/lib/private-umroh/options';
 import { storefrontConfig } from '@/lib/shop/storefront-config';
 import HppSheet from './HppSheet';
 import OfferPdfButton from './OfferPdfButton';
@@ -31,7 +31,7 @@ export default async function PrivateUmrohRequestDetail({ request }) {
   return (
     <>
       <Card title="🕋 Pilihan umroh private" rows={summaryRows(c)} />
-      <Card title="💰 Estimasi yang dilihat customer" rows={e.manual ? [['Estimasi', manualText(e.reason)]] : [...priceRows(c, e), ...(e.periods?.length ? [['Harga hotel', `Periode ${e.periods.join(', ')}`]] : [])]} />
+      <Card title="💰 Estimasi yang dilihat customer" rows={e.manual ? [['Estimasi', manualText(e.reason)]] : [...priceRows(c, e), ...(e.periods?.length ? [['Harga hotel', `Periode ${e.periods.join(', ')}`]] : []), ...(e.ticket ? [['Tiket Google Flights', `${e.ticket.airline}, dicek ${fmtJam(e.ticket.checked_at)}`]] : [])]} />
       {hpp.ok && <HppSheet request={info} phone={phone} initial={hpp} />}
       {!hpp.ok && (offer
         ? <Card title="📄 Harga penawaran" rows={priceRows(c, offer)}><OfferPdfButton request={info} phone={phone} offer={offer} /></Card>
