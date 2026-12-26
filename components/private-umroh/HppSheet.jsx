@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { getPrivateUmrohSheet, savePrivateUmrohSheet } from '@/lib/actions/private-umroh';
 import { fmtAngka, parseAngka, sheetResult } from '@/lib/private-umroh/calc';
-import { defaultOfferNote, rupiah } from '@/lib/private-umroh/options';
+import { defaultOfferExcluded, defaultOfferIncluded, defaultOfferNote, rupiah } from '@/lib/private-umroh/options';
 import OfferPdfButton from './OfferPdfButton';
 
 const inputCls = 'px-3 py-2 border border-slate-300 rounded-lg text-base sm:text-sm focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none bg-white';
@@ -27,7 +27,7 @@ function Money({ id, label, value, onChange, prefix, max, className = 'w-32' }) 
 const GROUPS = [['shared', 'Biaya rombongan, dibagi dewasa dan anak'], ['ticket', 'Tiket'], ['person', 'Biaya per orang']];
 
 export default function HppSheet({ request, phone, initial }) {
-  const [sheet, setSheet] = useState({ ...initial.sheet, custom: initial.sheet.custom || [], note: initial.sheet.note ?? defaultOfferNote(request.choices) });
+  const [sheet, setSheet] = useState({ ...initial.sheet, custom: initial.sheet.custom || [], included: initial.sheet.included ?? defaultOfferIncluded(request.choices), excluded: initial.sheet.excluded ?? defaultOfferExcluded(request.choices), note: initial.sheet.note ?? defaultOfferNote() });
   const [base, setBase] = useState('stored');
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(initial.saved ? { at: initial.updated_at, by: initial.updated_by } : null);
@@ -45,7 +45,7 @@ export default function HppSheet({ request, phone, initial }) {
     try {
       x = await savePrivateUmrohSheet(request.id, {
         base, prices: Object.fromEntries(sheet.lines.map((l) => [l.id, l.price])), custom: sheet.custom,
-        kurs: sheet.kurs, margin: sheet.margin, infantPrice: sheet.infantPrice, note: sheet.note,
+        kurs: sheet.kurs, margin: sheet.margin, infantPrice: sheet.infantPrice, included: sheet.included, excluded: sheet.excluded, note: sheet.note,
       });
     } catch { x = null; }
     setBusy(false);
@@ -58,7 +58,7 @@ export default function HppSheet({ request, phone, initial }) {
     let x; try { x = await getPrivateUmrohSheet(request.id, { fresh: true }); } catch { x = null; }
     setBusy(false);
     if (!x?.ok) { setMsg({ error: true, text: x?.error || 'Harga belum bisa diambil.' }); return; }
-    setSheet((s) => ({ ...x.sheet, custom: s.custom, note: s.note })); setBase('fresh'); setDirty(true);
+    setSheet((s) => ({ ...x.sheet, custom: s.custom, included: s.included, excluded: s.excluded, note: s.note })); setBase('fresh'); setDirty(true);
     setMsg({ text: 'Harga terbaru sudah diambil. Cek dulu, lalu simpan.' });
   }
   // PDF selalu dibuat dari versi yang tersimpan, jadi angka di PDF dan di sistem sama.
@@ -66,7 +66,7 @@ export default function HppSheet({ request, phone, initial }) {
     const s = dirty || !saved ? await save() : sheet;
     if (!s) return { error: 'Simpan dulu hitungannya.' };
     const q = sheetResult(s);
-    return q.complete ? { offer: { adult: q.adult, child: q.child, infant: q.infant, total: q.total, note: s.note } } : { error: 'Lengkapi harganya dulu.' };
+    return q.complete ? { offer: { adult: q.adult, child: q.child, infant: q.infant, total: q.total, included: s.included, excluded: s.excluded, note: s.note } } : { error: 'Lengkapi harganya dulu.' };
   }
 
   const line = (l) => (
@@ -123,8 +123,15 @@ export default function HppSheet({ request, phone, initial }) {
         ) : <p className="text-sm text-slate-800">Hasilnya muncul setelah semua harga diisi. Belum diisi: {r.missing.slice(0, 4).join('; ')}{r.missing.length > 4 ? `; dan ${r.missing.length - 4} lainnya` : ''}.</p>}
       </div>
 
-      <label htmlFor="hpp-note" className="block text-sm font-bold text-slate-700 mt-4 mb-1">Catatan di PDF</label>
-      <textarea id="hpp-note" rows={4} maxLength={1500} className={`${inputCls} w-full`} value={sheet.note} onChange={(e) => edit({ note: e.target.value })} />
+      <section className="mt-5">
+        <h4 className="text-sm font-bold text-slate-700">Isi PDF untuk peserta</h4>
+        {[['included', 'Sudah termasuk, satu baris satu poin', 7], ['excluded', 'Belum termasuk, satu baris satu poin', 3], ['note', 'Catatan', 3]].map(([k, label, rows]) => (
+          <div key={k} className="mt-2">
+            <label htmlFor={`hpp-${k}`} className="block text-xs text-slate-600 mb-1">{label}</label>
+            <textarea id={`hpp-${k}`} rows={rows} maxLength={1500} className={`${inputCls} w-full`} value={sheet[k]} onChange={(e) => edit({ [k]: e.target.value })} />
+          </div>
+        ))}
+      </section>
 
       <div className="flex items-center gap-3 flex-wrap mt-4">
         <button type="button" onClick={save} disabled={busy || (!dirty && !!saved)} className="px-4 min-h-[44px] rounded-lg border-2 border-orange-700 text-orange-800 text-sm font-bold disabled:opacity-40">{busy ? 'Menyimpan...' : 'Simpan'}</button>
