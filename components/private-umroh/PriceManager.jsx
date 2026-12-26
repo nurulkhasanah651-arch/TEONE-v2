@@ -3,31 +3,23 @@
 // Halaman tim: isi harga, periode musim, kurs, dan margin Umroh Private Khasanah.
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PRICE_SECTIONS } from '@/lib/private-umroh/calc';
+import { fmtAngka, parseAngka, PRICE_SECTIONS } from '@/lib/private-umroh/calc';
 import { fmtTanggal } from '@/lib/private-umroh/options';
 import { deletePrivateUmrohPeriod, savePrivateUmrohPeriod, savePrivateUmrohPrice } from '@/lib/actions/private-umroh';
 
 const inputCls = 'px-3 py-2 border border-slate-300 rounded-lg text-base sm:text-sm focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none bg-white';
 const STALE_MS = 30 * 86400000;
-const fmt = (v) => (typeof v === 'number' ? v.toLocaleString('id-ID', { maximumFractionDigits: 2 }) : '');
 const monthLabel = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-// "18.000.000" → 18000000, "10,5" → 10.5, selain angka → null
-export function parseAngka(t) {
-  const s = String(t).trim();
-  if (!/^(\d+|\d{1,3}(\.\d{3})+)(,\d{1,2})?$/.test(s)) return null;
-  return Number(s.replace(/\./g, '').replace(',', '.'));
-}
-
 function PriceField({ id, label, value, updatedAt, onSave }) {
-  const [text, setText] = useState(fmt(value));
+  const [text, setText] = useState(fmtAngka(value));
   const [state, setState] = useState(null); // { type, msg }
   async function commit() {
-    if (text.trim() === fmt(value)) return;
+    if (text.trim() === fmtAngka(value)) return;
     const n = parseAngka(text);
-    if (n === null) { setText(fmt(value)); setState({ type: 'error', msg: 'Isi dengan angka.' }); return; }
+    if (n === null) { setText(fmtAngka(value)); setState({ type: 'error', msg: 'Isi dengan angka.' }); return; }
     setState({ type: 'wait', msg: 'Menyimpan...' });
     const r = await onSave(id, n);
-    if (r?.ok) { setText(fmt(n)); setState({ type: 'ok', msg: 'Tersimpan' }); } else setState({ type: 'error', msg: r?.error || 'Gagal menyimpan. Coba lagi.' });
+    if (r?.ok) { setText(fmtAngka(n)); setState({ type: 'ok', msg: 'Tersimpan' }); } else setState({ type: 'error', msg: r?.error || 'Gagal menyimpan. Coba lagi.' });
   }
   const stale = updatedAt && Date.now() - new Date(updatedAt).getTime() > STALE_MS;
   const note = state?.msg || (value === undefined ? 'Belum diisi' : updatedAt ? `Diubah ${fmtTanggal(new Date(updatedAt).toISOString().slice(0, 10))}${stale ? ', lebih dari 30 hari' : ''}` : '');

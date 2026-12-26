@@ -20,12 +20,14 @@ create table if not exists public.private_umroh_prices (
   updated_by text
 );
 
--- Harga, kurs, dan margin yang dipakai saat customer submit. Dipisah dari private_trip_requests
--- karena tabel itu bisa dibaca semua akun yang login.
+-- Lembar HPP per request: "original" = harga saat customer submit, "sheet" = versi yang diubah tim.
+-- Dipisah dari private_trip_requests karena tabel itu bisa dibaca semua akun yang login.
 create table if not exists public.private_umroh_costs (
   request_id bigint primary key references public.private_trip_requests(id) on delete cascade,
-  detail jsonb not null,
-  created_at timestamptz not null default now()
+  original jsonb not null,
+  sheet jsonb,
+  updated_at timestamptz not null default now(),
+  updated_by text
 );
 
 alter table public.private_trip_requests add column if not exists umroh_detail jsonb;
