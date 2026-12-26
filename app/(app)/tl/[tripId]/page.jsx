@@ -21,6 +21,7 @@ import VendorReviewSection from '@/components/tl/VendorReviewSection';
 import TLManifestRoomlist from '@/components/tl/TLManifestRoomlist';
 import TLPaxDocsSection from '@/components/tl/TLPaxDocsSection';
 import TripTicketsSection from '@/components/tl/TripTicketsSection';
+import { buildTripEtickets } from '@/lib/utils/trip-etickets';
 import TripOptionalToursSection from '@/components/tl/TripOptionalToursSection';
 import { supabaseEnvFor } from '@/lib/brand-shared';
 // R177v2: TL payment request — OPS ONLY
@@ -106,11 +107,11 @@ export default async function TLTripDetailPage({ params, searchParams }) {
   try { const r = await serviceClient.from('tl_vendor_reviews').select('*').eq('trip_id', tripId).order('created_at', { ascending: false }); vendorReviews = r.data || []; } catch {}
 
   // Tour Confirmation (per grup/trip) + E-Ticket dari PNR Inventory (untuk portal TL)
-  let tourConf = null; let etickets = [];
+  let tourConf = null; let inventoryTickets = { files: [], missing: [] };
   try { const r = await serviceClient.from('tour_confirmations').select('public_token, group_name').eq('trip_id', tripId).maybeSingle(); tourConf = r.data; } catch {}
   try {
-    const r = await serviceClient.from('flight_inventory').select('id, pnr, airline, ticket_type, eticket_docs').eq('trip_id', tripId);
-    etickets = (r.data || []).filter((p) => Array.isArray(p.eticket_docs) && p.eticket_docs.length);
+    const r = await serviceClient.from('flight_inventory').select('id, pnr, routes, departure_date, ticket_type, eticket_docs').eq('trip_id', tripId);
+    inventoryTickets = buildTripEtickets(r.data);
   } catch {}
   const tcUrl = tourConf?.public_token
     ? `${String(customerSiteUrlFor(brandCode) || '').replace(/\/$/, '')}/tc/${tourConf.public_token}`
@@ -274,18 +275,17 @@ export default async function TLTripDetailPage({ params, searchParams }) {
       <TripDocsSection
         tripId={tripId}
         docs={docs}
+        inventoryTickets={inventoryTickets}
+        brandCode={brandCode}
         canUpload={isInternal}
         isTL={isTL}
         userEmail={userEmail}
       />
 
-      {/* TOUR CONFIRMATION & E-TICKET (per grup) */}
+      {/* TOUR CONFIRMATION (per grup) */}
       <TripTicketsSection
-        tripId={tripId}
-        brandCode={brandCode}
         tcUrl={tcUrl}
         groupName={tourConf?.group_name || ''}
-        etickets={etickets}
       />
 
       {/* OPTIONAL TOUR (read-only) */}
