@@ -3,6 +3,7 @@ import { resolveBrandCode } from '@/lib/brand-shared';
 import { storefrontConfig } from '@/lib/shop/storefront-config';
 import { getStorefrontSettingsPublic } from '@/lib/shop/data';
 import PrivateTripRequestForm from '@/components/shop/PrivateTripRequestForm';
+import PrivateUmrohForm from '@/components/shop/PrivateUmrohForm';
 import HeroSlider from '@/components/shop/HeroSlider';
 
 export const dynamic = 'force-dynamic';
@@ -52,7 +53,9 @@ export default async function RequestTripPage() {
       </section>
 
       <div className="max-w-2xl mx-auto px-4 py-8 md:py-10 -mt-6 relative z-10">
-        <PrivateTripRequestForm waNumber={cfg.waNumber} accent={isKh ? 'orange' : 'blue'} />
+        {isKh
+          ? <PrivateUmrohForm waNumber={cfg.waNumber} />
+          : <PrivateTripRequestForm waNumber={cfg.waNumber} accent="blue" />}
       </div>
     </div>
   );

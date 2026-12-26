@@ -68,6 +68,8 @@ const GROUPS = [
       { href: '/operasional/ticketing', label: 'Ticketing', icon: '🎫', roles: ['pic', 'owner', 'accounting', 'manager', 'ops'] },
       { href: '/plan',          label: 'Plan Trip',    icon: '🗺', roles: ['pic', 'owner', 'accounting', 'manager', 'ops', 'cs'] },
       { href: '/private-trips', label: 'Request Trip', icon: '📨', roles: ALL_ROLES },
+      // Khusus Khasanah: harga untuk kalkulator Umroh Private di khasanahtravel.com
+      { href: '/set-private-umroh', label: 'Set Private Umroh', icon: '🕋', roles: ['owner', 'accounting', 'manager', 'ops'], brands: ['khasanah'] },
     ],
   },
   {

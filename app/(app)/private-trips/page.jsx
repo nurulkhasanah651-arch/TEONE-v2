@@ -4,7 +4,8 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createServiceClient } from '@supabase/supabase-js';
-import { brandSupabaseUrl, brandServiceRoleKey } from '@/lib/supabase/service-env';
+import { brandSupabaseUrl, brandServiceRoleKey, currentBrandCode } from '@/lib/supabase/service-env';
+import { customerSiteUrlFor } from '@/lib/brand-shared';
 
 function getServiceClient() {
   const url = brandSupabaseUrl();
@@ -96,7 +97,9 @@ export default async function PrivateTripsListPage({ searchParams }) {
     total_value: list.reduce((s, r) => s + (Number(r.estimate_budget) || 0) * (r.budget_type === 'per_pax' ? r.pax_count : 1), 0),
   };
 
-  const publicUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://teone.dev';
+  const publicFormUrl = currentBrandCode() === 'khasanah'
+    ? `${customerSiteUrlFor('khasanah')}/request-trip`
+    : `${process.env.NEXT_PUBLIC_APP_URL || 'https://teone.dev'}/request-private-trip`;
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
@@ -110,7 +113,7 @@ export default async function PrivateTripsListPage({ searchParams }) {
           </p>
         </div>
         <a
-          href={`${publicUrl}/request-private-trip`}
+          href={publicFormUrl}
           target="_blank"
           rel="noreferrer"
           className="px-4 py-2 bg-indigo-100 text-indigo-700 text-sm font-bold rounded-lg hover:bg-indigo-200 inline-flex items-center gap-1.5"
@@ -124,10 +127,10 @@ export default async function PrivateTripsListPage({ searchParams }) {
         <p className="text-sm font-bold text-indigo-800 mb-2">📣 Share Link Public Form:</p>
         <div className="flex items-center gap-2 flex-wrap">
           <code className="flex-1 px-3 py-2 bg-white rounded font-mono text-sm border border-indigo-200 break-all">
-            {publicUrl}/request-private-trip
+            {publicFormUrl}
           </code>
           <a
-            href={`${publicUrl}/request-private-trip`}
+            href={publicFormUrl}
             target="_blank"
             rel="noreferrer"
             className="text-xs px-3 py-2 bg-indigo-600 text-white font-bold rounded hover:bg-indigo-700"
@@ -192,7 +195,7 @@ export default async function PrivateTripsListPage({ searchParams }) {
           <div className="divide-y divide-slate-100">
             {list.map((r) => {
               const badge = STATUS_BADGE[r.status] || STATUS_BADGE.new;
-              const tripType = TRIP_TYPE_LABEL[r.trip_type] || r.trip_type || '—';
+              const tripType = r.umroh_detail ? '🕋 Umroh Private' : TRIP_TYPE_LABEL[r.trip_type] || r.trip_type || '—';
               const totalBudget = r.estimate_budget ? (r.budget_type === 'per_pax' ? r.estimate_budget * r.pax_count : r.estimate_budget) : 0;
               return (
                 <Link
@@ -232,7 +235,7 @@ export default async function PrivateTripsListPage({ searchParams }) {
                     <div className="text-right">
                       {totalBudget > 0 && (
                         <>
-                          <p className="text-[10px] text-slate-500">Budget {r.budget_type === 'per_pax' ? '/pax' : 'total'}</p>
+                          <p className="text-[10px] text-slate-500">{r.umroh_detail ? 'Estimasi' : 'Budget'} {r.budget_type === 'per_pax' ? '/pax' : 'total'}</p>
                           <p className="font-bold text-amber-700">{fmtRupiah(r.estimate_budget)}</p>
                           {r.budget_type === 'per_pax' && r.pax_count > 1 && (
                             <p className="text-[10px] text-slate-500">≈ {fmtRupiah(totalBudget)} total</p>

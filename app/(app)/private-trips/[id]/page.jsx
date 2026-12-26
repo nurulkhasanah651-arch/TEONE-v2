@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { brandSupabaseUrl, brandServiceRoleKey } from '@/lib/supabase/service-env';
 import PrivateTripActions from '@/components/private-trips/PrivateTripActions';
+import PrivateUmrohRequestDetail from '@/components/private-umroh/RequestDetail';
 
 function getServiceClient() {
   const url = brandSupabaseUrl();
@@ -77,7 +78,9 @@ export default async function PrivateTripDetailPage({ params }) {
   if (!request) notFound();
 
   const badge = STATUS_BADGE[request.status] || STATUS_BADGE.new;
-  const tripType = TRIP_TYPE_LABEL[request.trip_type] || '—';
+  // Terisi hanya untuk request dari kalkulator Umroh Private Khasanah
+  const isUmrohPrivate = !!request.umroh_detail;
+  const tripType = isUmrohPrivate ? '🕋 Umroh Private' : TRIP_TYPE_LABEL[request.trip_type] || '—';
   const accommodation = ACCOMMODATION_LABEL[request.accommodation_type] || '—';
   const totalBudget = request.estimate_budget
     ? (request.budget_type === 'per_pax' ? request.estimate_budget * request.pax_count : request.estimate_budget)
@@ -88,7 +91,7 @@ export default async function PrivateTripDetailPage({ params }) {
   // WhatsApp pre-fill link
   const cleanPhone = String(request.phone).replace(/\D/g, '').replace(/^0/, '62');
   const waMessage = encodeURIComponent(
-    `Halo ${request.name}, terima kasih sudah submit request private trip ke ${request.destination}!\n\nTim kami sudah terima request kamu (Ref #${request.id}) dan ingin diskusi lebih detail.\n\nKapan waktu yg cocok buat ngobrol? 😊`
+    `Halo ${request.name}, terima kasih sudah submit request ${isUmrohPrivate ? 'umroh private' : `private trip ke ${request.destination}`}!\n\nTim kami sudah terima request kamu (Ref #${request.id}) dan ingin diskusi lebih detail.\n\nKapan waktu yg cocok buat ngobrol? 😊`
   );
   const waLink = `https://wa.me/${cleanPhone}?text=${waMessage}`;
 
@@ -166,8 +169,10 @@ export default async function PrivateTripDetailPage({ params }) {
           <InfoRow label="Akomodasi" value={accommodation} />
         </InfoCard>
 
+        {isUmrohPrivate && <PrivateUmrohRequestDetail request={request} />}
+
         {/* Budget */}
-        <InfoCard title="💰 Budget" className="lg:col-span-2">
+        {!isUmrohPrivate && <InfoCard title="💰 Budget" className="lg:col-span-2">
           {request.estimate_budget ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3 bg-amber-50 rounded border border-amber-200">
@@ -196,10 +201,10 @@ export default async function PrivateTripDetailPage({ params }) {
           ) : (
             <p className="text-slate-500 italic text-sm">Budget belum diisi — perlu diskusi dgn customer</p>
           )}
-        </InfoCard>
+        </InfoCard>}
 
         {/* Itinerary Idea */}
-        {request.itinerary_idea && (
+        {!isUmrohPrivate && request.itinerary_idea && (
           <InfoCard title="💭 Ide Itinerary" className="lg:col-span-2">
             <p className="text-slate-700 whitespace-pre-wrap">{request.itinerary_idea}</p>
           </InfoCard>
