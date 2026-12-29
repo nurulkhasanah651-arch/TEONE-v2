@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { resolveBrandCode } from '@/lib/brand-shared';
 import { storefrontConfig } from '@/lib/shop/storefront-config';
 import { defaultTermsFor } from '@/lib/shop/default-terms';
-import { getPublishedTrip, tripSeatLeft, tripPrice, tripPriceBefore, tripRoomPrices, khMandatoryAddons, landTourFrom, getStorefrontSettingsPublic, getFlashSaleTrips } from '@/lib/shop/data';
+import { getPublishedTrip, hasDeparted, tripSeatLeft, tripPrice, tripPriceBefore, tripRoomPrices, khMandatoryAddons, landTourFrom, getStorefrontSettingsPublic, getFlashSaleTrips } from '@/lib/shop/data';
 import HeroSlider from '@/components/shop/HeroSlider';
 import HotelSlider from '@/components/shop/HotelSlider';
 import ShareTrip from '@/components/shop/ShareTrip';
@@ -65,6 +65,7 @@ export default async function TripDetailPage({ params }) {
   ]);
   if (!t) notFound();
   const flashTrips = (flashRaw || []).filter((x) => String(x.id) !== String(t.id)).slice(0, 4);
+  const departed = hasDeparted(t);
   const seat = tripSeatLeft(t);
   const seatShown = seat > 10 ? 10 : seat; // tampilan maks 10; booking tetap pakai sisa asli
   const itin = Array.isArray(t.itinerary) ? t.itinerary : [];
@@ -150,9 +151,11 @@ export default async function TripDetailPage({ params }) {
             )}
             <div className="mt-3 text-sm text-slate-600 space-y-1 border-t border-slate-100 pt-3">
               <p>📅 {fmtDate(t.departure)}{t.return_date ? ` – ${fmtDate(t.return_date)}` : ''}</p>
-              <p className={seat > 0 ? 'text-emerald-700 font-semibold' : 'text-red-600 font-semibold'}>{seat > 0 ? `🎟 Sisa ${seatShown} seat` : '🚫 SOLD OUT'}</p>
+              <p className={seat > 0 && !departed ? 'text-emerald-700 font-semibold' : 'text-red-600 font-semibold'}>{departed ? 'Trip ini sudah berangkat' : seat > 0 ? `🎟 Sisa ${seatShown} seat` : '🚫 SOLD OUT'}</p>
             </div>
-            {seat > 0 ? (
+            {departed ? (
+              <Link href="/trip" className="mt-4 block text-center w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">Lihat trip lainnya</Link>
+            ) : seat > 0 ? (
               <Link href={`/checkout/${t.slug || t.id}`} className="mt-4 block text-center w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">Pesan Sekarang</Link>
             ) : (
               <button disabled className="mt-4 w-full py-3 rounded-xl bg-slate-200 text-slate-400 font-bold cursor-not-allowed">SOLD OUT</button>
@@ -175,7 +178,7 @@ export default async function TripDetailPage({ params }) {
       '@type': 'Offer',
       price: tripPrice(t) || undefined,
       priceCurrency: 'IDR',
-      availability: seat > 0 ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
+      availability: seat > 0 && !departed ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
       url: _canonical,
       ...(t.departure ? { validFrom: t.departure } : {}),
     },
@@ -433,9 +436,11 @@ export default async function TripDetailPage({ params }) {
           {isKh && (
             <div className="space-y-3">
               <div className="lg:hidden">{priceCard}</div>
-              <a href={_waDaftar} target="_blank" rel="noreferrer" className="block text-center w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-lg shadow-lg shadow-emerald-200">
-                📲 Daftar Lewat CS WhatsApp
-              </a>
+              {!departed && (
+                <a href={_waDaftar} target="_blank" rel="noreferrer" className="block text-center w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-lg shadow-lg shadow-emerald-200">
+                  📲 Daftar Lewat CS WhatsApp
+                </a>
+              )}
             </div>
           )}
 
