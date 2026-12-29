@@ -10,6 +10,8 @@ import { fmtRupiah, fmtDate } from '@/lib/utils/format';
 import { statusCfg } from '@/lib/utils/trip-status';
 import DownloadButtons from '@/components/common/DownloadButtons';
 import HPPDocumentBar from '@/components/finance/HPPDocumentBar';
+import UndoTransferButton from '@/components/accounting/UndoTransferButton';
+import { fetchTransferUndos } from '@/lib/transfer-undo-history';
 import { computeTransferRefunds } from '@/lib/utils/transfer-refund';
 import { isPartialRefund, partialByPassenger, partialReasonLabel, refundedTotal } from '@/lib/utils/partial-refund';
 
@@ -22,13 +24,14 @@ export default async function GroupCashflowDetailPage({ params }) {
   const { data: trip } = await supabase.from('trips').select('*').eq('id', tripId).maybeSingle();
   if (!trip) notFound();
 
-  const [passRes, finItemsRes, pnrRes, custRes, accEntRes, refundsRes] = await Promise.all([
+  const [passRes, finItemsRes, pnrRes, custRes, accEntRes, refundsRes, transferUndos] = await Promise.all([
     supabase.from('trip_passengers').select('*').eq('trip_id', tripId),
     supabase.from('trip_finance_items').select('*').eq('trip_id', tripId).order('item_type').order('category'),
     supabase.from('flight_inventory').select('*').eq('trip_id', tripId),
     supabase.from('customers').select('id, name'),
     supabase.from('accounting_entries').select('*').eq('trip_id', tripId).order('date', { ascending: false }),
     supabase.from('refunds').select('*').eq('trip_id', tripId).eq('status', 'approved'),
+    fetchTransferUndos(tripId),
   ]);
 
   const allPassengers = passRes.data || [];
@@ -369,7 +372,7 @@ export default async function GroupCashflowDetailPage({ params }) {
                   {transferRefundRows.map((r) => (
                     <tr key={`tr-${r.id}`}>
                       <td className="px-2 py-1">{r.name}</td>
-                      <td className="px-2 py-1 text-slate-600">📤 Pindah trip → {r.toTrip}</td>
+                      <td className="px-2 py-1 text-slate-600">📤 Pindah trip → {r.toTrip} <UndoTransferButton passengerId={r.id} fromTrip={trip.kode_trip || trip.name} toTrip={r.toTrip} /></td>
                       <td className="px-2 py-1 text-right">{fmtRupiah(r.masuk)}</td>
                       <td className="px-2 py-1 text-right text-red-700">{fmtRupiah(r.dialihkan)}</td>
                       <td className="px-2 py-1 text-right text-emerald-700">{fmtRupiah(r.hangus)}</td>
@@ -380,6 +383,20 @@ export default async function GroupCashflowDetailPage({ params }) {
             </details>
           </div>
         </div>
+      )}
+
+      {transferUndos.length > 0 && (
+        <details className="bg-white rounded-xl border border-slate-200 shadow-card p-4 text-xs text-slate-600">
+          <summary className="cursor-pointer font-semibold text-slate-700">↩ Riwayat undo pindah trip ({transferUndos.length})</summary>
+          <ul className="mt-2 space-y-1">
+            {transferUndos.map((u) => (
+              <li key={u.id}>
+                {new Date(u.undone_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} · <strong>{u.passenger_name || `#${u.old_passenger_id}`}</strong>
+                {String(u.source_trip_id) === String(tripId) ? ' balik ke trip ini' : ' ditarik dari trip ini'} · dialihkan {fmtRupiah(u.moved)}, hangus {fmtRupiah(u.forfeit)} dibatalkan oleh {u.undone_by} · {u.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-card p-5">
@@ -513,9 +530,12 @@ export default async function GroupCashflowDetailPage({ params }) {
                       <span className="text-slate-700">{r.name} <span className="text-[10px] text-slate-500">→ {r.toTrip}</span></span>
                       <span className="font-semibold text-red-700">{fmtRupiah(r.dialihkan)}</span>
                     </div>
-                    <p className="text-[10px] text-slate-500">
-                      Dana masuk {fmtRupiah(r.masuk)} · dialihkan {fmtRupiah(r.dialihkan)} · hangus/admin fee <span className="text-emerald-700 font-semibold">{fmtRupiah(r.hangus)}</span>
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] text-slate-500">
+                        Dana masuk {fmtRupiah(r.masuk)} · dialihkan {fmtRupiah(r.dialihkan)} · hangus/admin fee <span className="text-emerald-700 font-semibold">{fmtRupiah(r.hangus)}</span>
+                      </p>
+                      <UndoTransferButton passengerId={r.id} fromTrip={trip.kode_trip || trip.name} toTrip={r.toTrip} />
+                    </div>
                   </div>
                 ))}
               </SubSection>
