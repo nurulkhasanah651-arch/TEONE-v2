@@ -17,6 +17,7 @@ import DownloadButtons from '@/components/common/DownloadButtons';
 import QuotationDownloadButton from '@/components/finance/QuotationDownloadButton';
 import HotelHPPSection from '@/components/finance/HotelHPPSection';
 import RoomlistPanel from '@/components/finance/RoomlistPanel';
+import { annotateRoomlistPax, fetchAssignedTl } from '@/lib/utils/roomlist-annotate';
 import ManifestDownloadButton from '@/components/common/ManifestDownloadButton';
 import ManifestPdfButton from '@/components/common/ManifestPdfButton';
 import RoomlistDownloadButton from '@/components/common/RoomlistDownloadButton';
@@ -380,9 +381,10 @@ export default async function CashflowDetailPage({ params }) {
 
       <RoomlistPanel
         trip={trip}
-        passengers={allPassengers}
+        passengers={await annotateRoomlistPax(supabase, allPassengers)}
         customers={customers}
         crew={crewList}
+        assignedTl={await fetchAssignedTl(supabase, trip.tl_id)}
       />
 
       <HotelHPPSection

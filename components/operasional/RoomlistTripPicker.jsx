@@ -21,7 +21,8 @@ export default function RoomlistTripPicker({ trips = [] }) {
             className="block bg-white border border-slate-200 rounded-lg p-3 hover:shadow-sm hover:bg-slate-50 transition">
             <div className="flex items-center justify-between">
               <span className="font-bold text-brand-700 text-sm">{t.kode || `#${t.id}`}</span>
-              {t.hasRoomlist ? <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">✓ ada roomlist</span>
+              {t.roomlist === 'final' ? <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">✓ final</span>
+                : t.roomlist === 'draft' ? <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">draft</span>
                 : <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">belum</span>}
             </div>
             <p className="text-xs text-slate-700 mt-1 line-clamp-2 min-h-[2rem]">{t.name}</p>

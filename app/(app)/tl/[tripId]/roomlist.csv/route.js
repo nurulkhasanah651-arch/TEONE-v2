@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/server';
 import { createClient as createSvc } from '@supabase/supabase-js';
 import { brandServiceRoleKey, brandSupabaseUrl, currentBrandCode } from '@/lib/supabase/service-env';
 import { resolveTlIdentity, tlOwnsTrip } from '@/lib/tl-cross-brand';
+import { isRoomlistPax } from '@/lib/utils/roomlist-members';
+import { annotateRoomlistPax } from '@/lib/utils/roomlist-annotate';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +45,7 @@ export async function GET(_request, { params }) {
     .order('room_assignment', { ascending: true, nullsFirst: false })
     .order('joined_at', { ascending: true });
 
-  const passengers = tp || [];
+  const passengers = (await annotateRoomlistPax(supabase, tp || [])).filter(isRoomlistPax);
   const customerIds = passengers.map((p) => p.customer_id).filter(Boolean);
   let custMap = {};
   if (customerIds.length > 0) {
