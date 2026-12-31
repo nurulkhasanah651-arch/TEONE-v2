@@ -5,7 +5,7 @@
 // kalau belum ada → auto-generate dari room type + gender + family.
 import { useMemo, useState } from 'react';
 import { generateRoomlist, normalizeGender } from '@/lib/utils/roomlist';
-import { savedCrewRooms } from '@/lib/utils/roomlist-members';
+import { liveSavedRoomlist } from '@/lib/utils/roomlist-members';
 import { calcAge } from '@/lib/utils/format';
 import RoomlistDownloadButton from '@/components/common/RoomlistDownloadButton';
 import RoomlistExcelButton from '@/components/common/RoomlistExcelButton';
@@ -37,23 +37,26 @@ export default function TLManifestRoomlist({ trip, passengers = [], customerMap 
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('manifest');
 
-  // Roomlist SAMA dengan proyeksi income ops: selalu generateRoomlist (auto live),
-  // tidak lagi memakai final_roomlist tersimpan yang bisa basi. Kamar TL/driver memang hanya ada
-  // di final_roomlist, jadi ditempel di belakang.
-  const rooms = useMemo(() => {
-    const customers = Object.values(customerMap);
-    const paxRooms = generateRoomlist(passengers, customers).map((r) => ({
-      room_no: r.room_no,
-      room_type: r.room_type,
-      label: r.label,
-      is_family: r.is_family,
-      members: (r.pax || []).map((p) => tlMemberDetail(customerMap[p.customer_id] || {}, p)),
-      note: r.needs_upgrade ? r.upgrade_note : '',
-    }));
-    return [...paxRooms, ...savedCrewRooms(trip, paxRooms.length)];
+  // Sudah disimpan tim ops (draft / final) -> pakai susunan itu, sama dengan PDF & Excel-nya. Yang batal
+  // sudah dikeluarkan (liveSavedRoomlist), jadi tidak basi. Belum disimpan -> disusun otomatis.
+  const { rooms, status } = useMemo(() => {
+    const detail = (p) => tlMemberDetail(customerMap[p.customer_id] || {}, p);
+    const saved = liveSavedRoomlist(trip, passengers, detail);
+    if (saved) return saved;
+    return {
+      status: null,
+      rooms: generateRoomlist(passengers, Object.values(customerMap)).map((r) => ({
+        room_no: r.room_no,
+        room_type: r.room_type,
+        label: r.label,
+        is_family: r.is_family,
+        members: (r.pax || []).map(detail),
+        note: r.needs_upgrade ? r.upgrade_note : '',
+      })),
+    };
   }, [passengers, customerMap, trip]);
 
-  const isSavedFinal = false;
+  const isSavedFinal = status === 'final';
 
   const shownPassengers = passengers.filter((p) => matchesName((customerMap[p.customer_id] || {}).name, q));
 
@@ -138,7 +141,7 @@ export default function TLManifestRoomlist({ trip, passengers = [], customerMap 
         <div className="p-4">
           {!isSavedFinal && (
             <p className="mb-3 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-              ⓘ Roomlist ini disusun otomatis (belum di-finalkan tim ops). Bisa berubah.
+              ⓘ {status === 'draft' ? 'Roomlist ini masih draft dari tim ops, belum final.' : 'Roomlist ini disusun otomatis (belum di-finalkan tim ops).'} Bisa berubah.
             </p>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -6,18 +6,20 @@
 //   tambah room extra, ganti label, hapus room kosong
 // - Tombol "+ Kamar TL" / "+ Kamar Driver": kamar tanpa bayar, tidak dihitung sebagai peserta
 // - Peserta batal / pindah trip / visa ditolak tidak tampil (aturan: lib/utils/roomlist-members.js)
-// - Tombol "Simpan Final Roomlist" → tersimpan permanen, ikut ke Google Sheet
+// - "Simpan" = draft: susunan dikunci apa adanya (tidak disusun ulang tiap dibuka), master trip tidak disentuh
+// - "Final" = susunan sudah pasti: terkunci + kamar peserta disinkronkan ke master trip
+// - "Edit Lagi" membuka kunci di layar saja; versi Final yang tersimpan tetap berlaku sampai disimpan lagi
 // Path: components/finance/RoomlistPanel.jsx
 
-import { useState, useTransition, useMemo } from 'react';
+import { useState, useTransition, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { generateRoomlist, normalizeGender } from '@/lib/utils/roomlist';
-import { saveFinalRoomlist, clearFinalRoomlist } from '@/lib/actions/roomlist';
+import { saveRoomlist } from '@/lib/actions/roomlist';
 import { getRoomlistRows } from '@/lib/actions/manifest';
 import { buildRoomlistAOA } from '@/lib/utils/roomlist-export';
 import { ROOM_TYPES, ROOM_CAPACITY } from '@/lib/utils/room-pricing';
 import {
-  CREW_ROOM_TYPE, isCrewMember, isCrewRoom, isRoomlistPax, resolveSavedRooms, roomWarning, roomlistOutReason, roomlistPaxFlag,
+  CREW_ROOM_TYPE, NEW_PAX_ROOM_TYPE, isCrewMember, isCrewRoom, liveSavedRoomlist, packageMismatch, roomWarning, roomlistOutReason, roomlistPaxFlag,
 } from '@/lib/utils/roomlist-members';
 
 function genderOf(p, custMap) {
@@ -43,11 +45,8 @@ function autoToEditable(passengers, customers, custMap) {
   }));
 }
 
-// Merge: roomlist FINAL tersimpan + peserta yang BELUM ada di roomlist (peserta baru).
-// Yang batal / pindah trip / visa ditolak setelah roomlist disimpan otomatis dikeluarkan (dropped).
-function mergeSavedWithNew(saved, passengers, custMap) {
-  const { rooms, dropped } = resolveSavedRooms(saved?.rooms, passengers);
-  const base = rooms.map((r, i) => ({
+function savedToEditable(rooms) {
+  return rooms.map((r, i) => ({
     key: `saved-${i}`,
     room_type: r.room_type || 'double',
     label: r.label || (r.is_crew ? 'TL & Tim' : `Room ${i + 1}`),
@@ -55,23 +54,6 @@ function mergeSavedWithNew(saved, passengers, custMap) {
     is_crew: r.is_crew,
     members: r.members,
   }));
-  const inList = new Set();
-  for (const r of base) for (const m of r.members) if (!isCrewMember(m)) inList.add(String(m.passenger_id));
-  const missing = passengers.filter((p) => isRoomlistPax(p) && !inList.has(String(p.id)));
-  if (missing.length > 0) {
-    base.push({
-      key: `new-pax-${Date.now()}`,
-      room_type: 'double',
-      label: '⚠ Peserta Baru (belum di-roomlist)',
-      is_family: false,
-      members: missing.map((p) => ({
-        passenger_id: p.id,
-        name: custMap[p.customer_id]?.name || `#${p.id}`,
-        gender: genderOf(p, custMap),
-      })),
-    });
-  }
-  return { rooms: base, dropped, hasMissing: missing.length > 0 };
 }
 
 export default function RoomlistPanel({ trip, passengers = [], customers = [], crew = [], assignedTl = null }) {
@@ -91,12 +73,15 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     .map((p) => ({ id: p.id, name: custMap[p.customer_id]?.name || `#${p.id}`, reason: roomlistOutReason(p) }))
     .filter((h) => h.reason), [passengers, custMap]);
 
-  const hasSaved = !!trip?.final_roomlist?.rooms;
   const initial = useMemo(
     () => {
-      const base = hasSaved
-        ? mergeSavedWithNew(trip.final_roomlist, passengers || [], custMap)
-        : { rooms: autoToEditable(passengers, customers, custMap), dropped: [], hasMissing: false };
+      const saved = liveSavedRoomlist(trip, passengers || [], (p) => ({
+        name: custMap[p.customer_id]?.name || `#${p.id}`, gender: genderOf(p, custMap),
+        noBed: p.age_type === 'child_no_bed' || p.age_type === 'infant', ageType: p.age_type || null,
+      }));
+      const base = saved
+        ? { ...saved, rooms: savedToEditable(saved.rooms) }
+        : { status: null, rooms: autoToEditable(passengers, customers, custMap), dropped: [], missingCount: 0 };
       // Suntik TL/Tim (crew) yg BELUM ada di kamar mana pun -> section "TL & Tim" yg bisa dipindah.
       const present = new Set();
       for (const r of base.rooms) for (const m of (r.members || [])) present.add(String(m.name || '').toLowerCase());
@@ -118,17 +103,27 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
   const [rooms, setRooms] = useState(initial.rooms);
   // Peserta yang otomatis dikeluarkan dari roomlist tersimpan — ditampilkan sampai disimpan ulang.
   const [dropped, setDropped] = useState(initial.dropped);
-  // kalau ada peserta baru yg belum masuk / ada yg dikeluarkan, tandai BUKAN final lagi (perlu re-save)
-  const [isFinal, setIsFinal] = useState(hasSaved && !initial.hasMissing && initial.dropped.length === 0);
+  const [missingCount, setMissingCount] = useState(initial.missingCount);
+  const [status, setStatus] = useState(initial.status); // yang tersimpan di database: null | 'draft' | 'final'
+  const [editing, setEditing] = useState(false);        // roomlist final yang sedang dibuka lagi
+  const [dirty, setDirty] = useState(false);            // ada perubahan di layar yang belum disimpan
+  const isFinal = status === 'final' && !editing;       // terkunci
   const [savedAt, setSavedAt] = useState(trip?.final_roomlist?.saved_at || null);
   const [newNames, setNewNames] = useState({});
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   function showMsg(text, type = 'success') {
     setMsg({ text, type });
     setTimeout(() => setMsg(null), 4000);
   }
 
-  function update(fn) { setRooms((prev) => fn(structuredClone(prev))); setIsFinal(false); }
+  function update(fn) { setRooms((prev) => fn(structuredClone(prev))); setDirty(true); }
 
   function moveMember(fromIdx, memberIdx, toIdx) {
     update((rs) => {
@@ -137,7 +132,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
         const from = rs[fromIdx].room_type;
         const crewOnly = isCrewMember(m) && !!m.is_crew;
         rs.push({
-          key: `new-${Date.now()}`, room_type: from === CREW_ROOM_TYPE ? 'single' : from,
+          key: `new-${Date.now()}`, room_type: ROOM_CAPACITY[from] ? from : 'single',
           label: crewOnly ? (m.role || 'TL / Driver') : 'Room baru', is_family: false, is_crew: crewOnly, members: [m],
         });
       } else {
@@ -209,7 +204,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
       });
       return rs;
     });
-    showMsg(`Kamar ${isDriver ? 'driver' : 'TL'} ditambahkan di paling bawah. Cek nama & tipe kamarnya, lalu klik Simpan Final Roomlist.`);
+    showMsg(`Kamar ${isDriver ? 'driver' : 'TL'} ditambahkan di paling bawah. Cek nama & tipe kamarnya, lalu klik Simpan.`);
   }
 
   function setMemberName(roomIdx, memberIdx, name) {
@@ -225,6 +220,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
   }
 
   function regenerate() {
+    if ((status || dirty) && !window.confirm('Susunan kamar di layar diganti dengan susunan otomatis. Yang sudah tersimpan baru berubah kalau kamu klik Simpan atau Final. Lanjut?')) return;
     // Kamar TL/driver dipertahankan; TL/driver yang tadinya sekamar dgn peserta masuk section "TL & Tim".
     setRooms((prev) => {
       const crewRooms = prev.filter(isCrewRoom);
@@ -235,12 +231,18 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
         ...(strays.length ? [{ key: `crew-${Date.now()}`, room_type: CREW_ROOM_TYPE, label: 'TL & Tim', is_family: false, is_crew: true, members: strays }] : []),
       ];
     });
-    setIsFinal(false);
+    setDirty(true);
     showMsg('Disusun ulang otomatis dari master trip. Kamar TL/driver tetap ada.');
   }
 
-  function handleSaveFinal() {
+  function handleSave(final) {
     if (rooms.some((r) => r.members.some((m) => !String(m.name || '').trim()))) { showMsg('Ada nama TL/driver yang masih kosong', 'error'); return; }
+    if (final) {
+      const unset = rooms.filter((r) => !ROOM_CAPACITY[r.room_type]).flatMap((r) => r.members.filter((m) => !isCrewMember(m)));
+      if (unset.length && !window.confirm(`${unset.length} peserta belum diatur kamarnya. Tetap jadikan Final?`)) return;
+      const diff = rooms.flatMap((r) => r.members.filter((m) => !isCrewMember(m) && packageMismatch(paxById.get(String(m.passenger_id)), r.room_type)));
+      if (diff.length && !window.confirm(`Tipe kamar ${diff.length} peserta beda dengan master trip (${diff.map((m) => m.name).join(', ')}). Kalau dijadikan Final, tipe kamar di master trip ikut roomlist ini, dan harganya bisa ikut berubah. Lanjut?`)) return;
+    }
     startTransition(async () => {
       const payload = rooms.map((r, i) => ({
         room_no: i + 1,
@@ -253,32 +255,31 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
         members: r.members,
         note: roomWarning(r)?.text || '',
       }));
-      const res = await saveFinalRoomlist(trip.id, payload);
+      const res = await saveRoomlist(trip.id, payload, { final, baseSavedAt: savedAt });
       if (res.error) { showMsg(res.error, 'error'); return; }
-      setIsFinal(true);
+      setStatus(res.status);
+      setEditing(false);
+      setDirty(false);
       setSavedAt(res.saved_at);
       setDropped([]);
-      showMsg('✅ Final Roomlist tersimpan!');
+      setMissingCount(0);
+      showMsg(final ? '✅ Roomlist sudah Final dan terkunci.' : '✅ Tersimpan sebagai draft. Susunannya tidak akan berubah sendiri. Klik Final kalau sudah pasti.');
       router.refresh();
     });
   }
 
   function handleUnlock() {
-    startTransition(async () => {
-      const res = await clearFinalRoomlist(trip.id);
-      if (res.error) { showMsg(res.error, 'error'); return; }
-      setIsFinal(false);
-      setSavedAt(null);
-      showMsg('Final roomlist dibuka lagi. Selesai edit, klik Simpan Final lagi supaya susunannya tidak hilang.');
-    });
+    setEditing(true);
+    showMsg('Kunci dibuka. Versi Final yang lama tetap berlaku sampai kamu klik Simpan atau Final.');
   }
 
   // Excel roomlist = FORMAT SAMA dengan PDF (kolom paspor/tempat-tgl lahir/umur, Room Type
   // di-merge per kamar, ringkasan jumlah kamar). Ambil data dari sumber yang sama dgn PDF
   // (getRoomlistRows: pakai Final Roomlist tersimpan, kalau belum ada auto-generate) supaya
-  // Excel & PDF identik. Tips: klik "Simpan Final Roomlist" dulu agar susunan terbaru ikut.
+  // Excel & PDF identik. Yang diunduh = versi TERSIMPAN, bukan perubahan yang belum disimpan.
   async function downloadRoomlistExcel() {
     try {
+      if (dirty) showMsg('Perubahan yang belum disimpan tidak ikut di Excel ini.', 'error');
       const res = await getRoomlistRows(trip.id);
       if (res?.error) { showMsg('Gagal: ' + res.error, 'error'); return; }
       const XLSX = await import('xlsx');
@@ -305,34 +306,47 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
       {/* HEADER */}
       <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
         <div>
-          <p className="font-bold text-slate-800">🛏 Roomlist {isFinal && <span className="ml-1 text-[10px] px-2 py-0.5 bg-green-100 text-green-700 rounded-full font-bold">✓ FINAL</span>}</p>
+          <p className="font-bold text-slate-800">🛏 Roomlist 
+            {isFinal && <span className="ml-1 text-[10px] px-2 py-0.5 bg-green-100 text-green-700 rounded-full font-bold">✓ FINAL</span>}
+            {status === 'draft' && <span className="ml-1 text-[10px] px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full font-bold">DRAFT</span>}
+            {dirty && <span className="ml-1 text-[10px] px-2 py-0.5 bg-red-100 text-red-700 rounded-full font-bold">ada perubahan belum disimpan</span>}
+          </p>
           <p className="text-[11px] text-slate-500">
             {isFinal
-              ? `Final tersimpan ${savedAt ? new Date(savedAt).toLocaleString('id-ID') : ''} — ikut ke Google Sheet saat Sync`
-              : 'Auto dari master trip — bisa tukar kamar, tambah TL/driver, tambah room, lalu Simpan Final'}
+              ? `Final tersimpan ${savedAt ? new Date(savedAt).toLocaleString('id-ID') : ''}. Terkunci, ikut ke Google Sheet saat Sync.`
+              : status === 'draft'
+                ? `Draft tersimpan ${savedAt ? new Date(savedAt).toLocaleString('id-ID') : ''}. Klik Final kalau susunannya sudah pasti.`
+                : status === 'final'
+                  ? 'Final sedang diedit. Versi lama tetap berlaku sampai kamu klik Simpan atau Final.'
+                  : 'Masih otomatis dari master trip, jadi bisa berubah. Klik Simpan supaya susunannya tetap.'}
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <button onClick={regenerate} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded">
+          {!isFinal && <button onClick={regenerate} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded">
             🔄 Susun Ulang Otomatis
-          </button>
+          </button>}
           <button onClick={downloadRoomlistExcel} className="text-[11px] font-semibold px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded">
             📥 Download Excel
           </button>
-          <button onClick={() => addCrewRoom('tl')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+          {!isFinal && <button onClick={() => addCrewRoom('tl')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
             + Kamar TL
-          </button>
-          <button onClick={() => addCrewRoom('driver')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+          </button>}
+          {!isFinal && <button onClick={() => addCrewRoom('driver')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
             + Kamar Driver
-          </button>
+          </button>}
           {isFinal ? (
             <button onClick={handleUnlock} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded">
               ✏️ Edit Lagi
             </button>
           ) : (
-            <button onClick={handleSaveFinal} disabled={pending} className="text-[11px] font-bold px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded">
-              {pending ? 'Menyimpan…' : '💾 Simpan Final Roomlist'}
-            </button>
+            <>
+              <button onClick={() => handleSave(false)} disabled={pending} className="text-[11px] font-bold px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded">
+                {pending ? 'Menyimpan…' : '💾 Simpan'}
+              </button>
+              <button onClick={() => handleSave(true)} disabled={pending} className="text-[11px] font-bold px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded">
+                ✅ Final
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -349,8 +363,13 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
           <ul className="mt-1 space-y-0.5">
             {dropped.map((d) => <li key={d.passenger_id}>• {d.name} ({d.reason}), tadinya Room {d.room_no}</li>)}
           </ul>
-          <p className="mt-1">Data pesertanya tetap ada di master trip. Cek teman sekamarnya, lalu klik Simpan Final Roomlist.</p>
+          <p className="mt-1">Kamar peserta lain tidak berubah. Cek teman sekamarnya{isFinal ? ', klik Edit Lagi untuk mengatur ulang.' : ', lalu simpan.'}</p>
         </div>
+      )}
+      {missingCount > 0 && (
+        <p className="px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs font-semibold text-amber-900">
+          {missingCount} peserta masuk trip setelah roomlist disimpan. Mereka ada di kelompok Peserta Baru paling bawah{isFinal ? ', klik Edit Lagi untuk mengatur kamarnya.' : '.'}
+        </p>
       )}
 
       {/* SUMMARY */}
@@ -397,6 +416,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
                     onChange={(e) => setRoomField(roomIdx, 'room_type', e.target.value)}
                     className="text-[10px] border border-slate-300 rounded px-1 py-0.5"
                   >
+                    {r.room_type === NEW_PAX_ROOM_TYPE && <option value={NEW_PAX_ROOM_TYPE}>Belum pilih tipe</option>}
                     {(crewRoom || r.room_type === CREW_ROOM_TYPE) && <option value={CREW_ROOM_TYPE}>Belum pilih tipe</option>}
                     {ROOM_TYPES.map((rt) => <option key={rt.key} value={rt.key}>{rt.label} ({rt.capacity})</option>)}
                   </select>
@@ -432,8 +452,8 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
                         {m.is_crew && <span className="ml-1 text-[8px] px-1 bg-indigo-100 text-indigo-700 rounded font-bold">{(m.role || 'TL').toUpperCase()}</span>}
                         {m.manual && !m.is_crew && <span className="ml-1 text-[8px] px-1 bg-indigo-100 text-indigo-600 rounded font-bold">MANUAL</span>}
                         {m.noBed && <span className="ml-1 text-[8px] px-1 bg-amber-100 text-amber-700 rounded font-bold">{m.ageType === 'infant' ? 'INFANT' : 'NO BED'}</span>}
-                        {!isCrewMember(m) && roomlistPaxFlag(paxById.get(String(m.passenger_id))) && (
-                          <span className="ml-1 text-[8px] px-1 bg-red-100 text-red-700 rounded font-bold">{roomlistPaxFlag(paxById.get(String(m.passenger_id)))}</span>
+                        {!isCrewMember(m) && roomlistPaxFlag(paxById.get(String(m.passenger_id)), r.room_type) && (
+                          <span className="ml-1 text-[8px] px-1 bg-red-100 text-red-700 rounded font-bold">{roomlistPaxFlag(paxById.get(String(m.passenger_id)), r.room_type)}</span>
                         )}
                       </span>
                       {!isFinal && (
