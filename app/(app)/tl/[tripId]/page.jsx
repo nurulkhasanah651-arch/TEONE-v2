@@ -85,6 +85,8 @@ export default async function TLTripDetailPage({ params, searchParams }) {
     return !isT && !isR;
   });
 
+  const roomlistPassengers = await annotateRoomlistPax(db, passengers);
+
   const customerIds = passengers.map((p) => p.customer_id).filter(Boolean);
   let customerMap = {};
   if (customerIds.length > 0) {
@@ -330,7 +332,7 @@ export default async function TLTripDetailPage({ params, searchParams }) {
         }
         return (
           <>
-            <TLManifestRoomlist trip={trip} passengers={await annotateRoomlistPax(db, passengers)} customerMap={customerMap} />
+            <TLManifestRoomlist trip={trip} passengers={roomlistPassengers} customerMap={customerMap} />
             <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
                 <h2 className="font-bold text-brand-700">👥 Daftar Peserta ({passengers.length})</h2>
