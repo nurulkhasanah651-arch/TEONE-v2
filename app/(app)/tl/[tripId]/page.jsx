@@ -26,6 +26,7 @@ import { supabaseEnvFor } from '@/lib/brand-shared';
 // R177v2: TL payment request — OPS ONLY
 import RequestTLPaymentButtons from '@/components/tl/RequestTLPaymentButtons';
 import { requestTLPayment, getTLPaymentsForTrip } from '@/lib/actions/tl-payments';
+import { annotateRoomlistPax } from '@/lib/utils/roomlist-annotate';
 
 export const dynamic = 'force-dynamic';
 
@@ -329,7 +330,7 @@ export default async function TLTripDetailPage({ params, searchParams }) {
         }
         return (
           <>
-            <TLManifestRoomlist trip={trip} passengers={passengers} customerMap={customerMap} />
+            <TLManifestRoomlist trip={trip} passengers={await annotateRoomlistPax(db, passengers)} customerMap={customerMap} />
             <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
                 <h2 className="font-bold text-brand-700">👥 Daftar Peserta ({passengers.length})</h2>

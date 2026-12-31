@@ -4,6 +4,8 @@
 // - Auto tersusun dari master trip (room type + gender + family)
 // - Bisa: pindah/tukar peserta antar kamar, tambah orang manual (TL/driver),
 //   tambah room extra, ganti label, hapus room kosong
+// - Tombol "+ Kamar TL" / "+ Kamar Driver": kamar tanpa bayar, tidak dihitung sebagai peserta
+// - Peserta batal / pindah trip / visa ditolak tidak tampil (aturan: lib/utils/roomlist-members.js)
 // - Tombol "Simpan Final Roomlist" → tersimpan permanen, ikut ke Google Sheet
 // Path: components/finance/RoomlistPanel.jsx
 
@@ -14,21 +16,16 @@ import { saveFinalRoomlist, clearFinalRoomlist } from '@/lib/actions/roomlist';
 import { getRoomlistRows } from '@/lib/actions/manifest';
 import { buildRoomlistAOA } from '@/lib/utils/roomlist-export';
 import { ROOM_TYPES, ROOM_CAPACITY } from '@/lib/utils/room-pricing';
+import {
+  CREW_ROOM_TYPE, isCrewMember, isCrewRoom, isRoomlistPax, resolveSavedRooms, roomWarning, roomlistOutReason, roomlistPaxFlag,
+} from '@/lib/utils/roomlist-members';
 
 function genderOf(p, custMap) {
   const c = custMap[p.customer_id] || {};
   return normalizeGender({ gender: p.gender || p.sex || c.gender || c.sex });
 }
 
-// Konversi hasil auto-generate → bentuk editable
-// Peserta AKTIF: tidak cancelled / transfer / refund (samakan dgn Master Trip).
-// Peserta yang sudah refused/dikeluarkan (refund/partial_refund) TIDAK ikut roomlist.
-function isActivePax(p) {
-  return p && p.status !== 'cancelled'
-    && p.transfer_status !== 'transferred'
-    && p.refund_status !== 'refunded' && p.refund_status !== 'partial_refund';
-}
-
+// Konversi hasil auto-generate → bentuk editable (generateRoomlist sudah membuang yang tidak berangkat)
 function autoToEditable(passengers, customers, custMap) {
   const rooms = generateRoomlist(passengers, customers);
   return rooms.map((r, i) => ({
@@ -46,46 +43,21 @@ function autoToEditable(passengers, customers, custMap) {
   }));
 }
 
-function savedToEditable(saved) {
-  return (saved?.rooms || []).map((r, i) => ({
+// Merge: roomlist FINAL tersimpan + peserta yang BELUM ada di roomlist (peserta baru).
+// Yang batal / pindah trip / visa ditolak setelah roomlist disimpan otomatis dikeluarkan (dropped).
+function mergeSavedWithNew(saved, passengers, custMap) {
+  const { rooms, dropped } = resolveSavedRooms(saved?.rooms, passengers);
+  const base = rooms.map((r, i) => ({
     key: `saved-${i}`,
     room_type: r.room_type || 'double',
-    label: r.label || `Room ${i + 1}`,
+    label: r.label || (r.is_crew ? 'TL & Tim' : `Room ${i + 1}`),
     is_family: !!r.is_family,
-    members: (r.members || []).map((m) => ({ ...m })),
+    is_crew: r.is_crew,
+    members: r.members,
   }));
-}
-
-function roomWarning(room) {
-  if (room.is_crew) return null; // section TL & Tim — bukan kamar peserta, tanpa warning
-  const cap = ROOM_CAPACITY[room.room_type] || room.members.length || 1;
-  if (room.members.length === 0) return { level: 'info', text: 'Kamar kosong' };
-  if (room.is_family) {
-    if (room.members.length === 1 && cap > 1) return { level: 'warn', text: 'Sisa 1 anggota family — gabung kamar lain / upgrade' };
-    return null;
-  }
-  const genders = new Set(room.members.map((m) => m.gender).filter((g) => g === 'M' || g === 'F'));
-  if (genders.size > 1) return { level: 'error', text: 'CAMPUR GENDER — pisahkan atau jadikan family' };
-  if (room.members.some((m) => m.gender !== 'M' && m.gender !== 'F')) return { level: 'warn', text: 'Ada yang gender-nya belum diisi' };
-  if (room.members.length < cap && cap > 1) return { level: 'warn', text: `Kurang ${cap - room.members.length} pax — NEED UPGRADE ROOM / cari roommate` };
-  if (room.members.length > cap) return { level: 'error', text: `Kelebihan ${room.members.length - cap} pax dari kapasitas` };
-  return null;
-}
-
-// Merge: roomlist FINAL tersimpan + peserta aktif yang BELUM ada di roomlist (peserta baru).
-// Sekaligus BUANG member yang sudah tidak aktif (refused/refund/transfer) dari kamar tersimpan.
-function mergeSavedWithNew(saved, passengers, custMap) {
-  const base = savedToEditable(saved);
-  const active = (passengers || []).filter(isActivePax);
-  const activeIds = new Set(active.map((p) => String(p.id)));
-  // Buang peserta non-aktif dari kamar tersimpan (member ber-passenger_id yg tak lagi aktif).
-  // Member tanpa passenger_id (crew/manual) tetap dipertahankan.
-  for (const r of base) {
-    r.members = (r.members || []).filter((m) => m.passenger_id == null || activeIds.has(String(m.passenger_id)));
-  }
   const inList = new Set();
-  for (const r of base) for (const m of (r.members || [])) if (m.passenger_id != null) inList.add(String(m.passenger_id));
-  const missing = active.filter((p) => !inList.has(String(p.id)));
+  for (const r of base) for (const m of r.members) if (!isCrewMember(m)) inList.add(String(m.passenger_id));
+  const missing = passengers.filter((p) => isRoomlistPax(p) && !inList.has(String(p.id)));
   if (missing.length > 0) {
     base.push({
       key: `new-pax-${Date.now()}`,
@@ -99,10 +71,10 @@ function mergeSavedWithNew(saved, passengers, custMap) {
       })),
     });
   }
-  return { rooms: base, hasMissing: missing.length > 0 };
+  return { rooms: base, dropped, hasMissing: missing.length > 0 };
 }
 
-export default function RoomlistPanel({ trip, passengers = [], customers = [], crew = [] }) {
+export default function RoomlistPanel({ trip, passengers = [], customers = [], crew = [], assignedTl = null }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState(null);
@@ -112,22 +84,26 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     [customers]
   );
 
-  // Hanya peserta AKTIF yang masuk roomlist (peserta refused/refund/transfer dibuang).
-  const activePassengers = useMemo(() => (passengers || []).filter(isActivePax), [passengers]);
+  const paxById = useMemo(() => new Map((passengers || []).map((p) => [String(p.id), p])), [passengers]);
+
+  // Peserta trip ini yang sengaja tidak tampil, beserta alasannya.
+  const hidden = useMemo(() => (passengers || [])
+    .map((p) => ({ id: p.id, name: custMap[p.customer_id]?.name || `#${p.id}`, reason: roomlistOutReason(p) }))
+    .filter((h) => h.reason), [passengers, custMap]);
 
   const hasSaved = !!trip?.final_roomlist?.rooms;
   const initial = useMemo(
     () => {
       const base = hasSaved
-        ? mergeSavedWithNew(trip.final_roomlist, activePassengers, custMap)
-        : { rooms: autoToEditable(activePassengers, customers, custMap), hasMissing: false };
+        ? mergeSavedWithNew(trip.final_roomlist, passengers || [], custMap)
+        : { rooms: autoToEditable(passengers, customers, custMap), dropped: [], hasMissing: false };
       // Suntik TL/Tim (crew) yg BELUM ada di kamar mana pun -> section "TL & Tim" yg bisa dipindah.
       const present = new Set();
       for (const r of base.rooms) for (const m of (r.members || [])) present.add(String(m.name || '').toLowerCase());
       const freshCrew = (crew || []).filter((c) => c.name && !present.has(String(c.name).toLowerCase()));
       if (freshCrew.length) {
         base.rooms = [...base.rooms, {
-          key: 'crew-tl-tim', room_type: 'TL & TIM', label: 'TL & Tim', is_family: false, is_crew: true,
+          key: 'crew-tl-tim', room_type: CREW_ROOM_TYPE, label: 'TL & Tim', is_family: false, is_crew: true,
           members: freshCrew.map((c) => ({
             passenger_id: null, name: c.name, gender: normalizeGender({ gender: c.gender }),
             manual: true, is_crew: true, role: c.role || 'Tour Leader',
@@ -140,8 +116,10 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     []
   );
   const [rooms, setRooms] = useState(initial.rooms);
-  // kalau ada peserta baru yg belum masuk, tandai BUKAN final lagi (perlu re-save)
-  const [isFinal, setIsFinal] = useState(hasSaved && !initial.hasMissing);
+  // Peserta yang otomatis dikeluarkan dari roomlist tersimpan — ditampilkan sampai disimpan ulang.
+  const [dropped, setDropped] = useState(initial.dropped);
+  // kalau ada peserta baru yg belum masuk / ada yg dikeluarkan, tandai BUKAN final lagi (perlu re-save)
+  const [isFinal, setIsFinal] = useState(hasSaved && !initial.hasMissing && initial.dropped.length === 0);
   const [savedAt, setSavedAt] = useState(trip?.final_roomlist?.saved_at || null);
   const [newNames, setNewNames] = useState({});
 
@@ -156,7 +134,12 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     update((rs) => {
       const [m] = rs[fromIdx].members.splice(memberIdx, 1);
       if (toIdx === -1) {
-        rs.push({ key: `new-${Date.now()}`, room_type: rs[fromIdx].room_type, label: 'Room baru', is_family: false, members: [m] });
+        const from = rs[fromIdx].room_type;
+        const crewOnly = isCrewMember(m) && !!m.is_crew;
+        rs.push({
+          key: `new-${Date.now()}`, room_type: from === CREW_ROOM_TYPE ? 'single' : from,
+          label: crewOnly ? (m.role || 'TL / Driver') : 'Room baru', is_family: false, is_crew: crewOnly, members: [m],
+        });
       } else {
         rs[toIdx].members.push(m);
       }
@@ -178,7 +161,11 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     const name = (newNames[roomIdx] || '').trim();
     if (!name) return;
     update((rs) => {
-      rs[roomIdx].members.push({ passenger_id: null, name, gender: '?', manual: true });
+      const r = rs[roomIdx];
+      r.members.push({
+        passenger_id: null, name, gender: '?', manual: true,
+        ...(r.is_crew ? { is_crew: true, role: r.members[0]?.role || r.label || 'TL / Driver' } : {}),
+      });
       return rs;
     });
     setNewNames((n) => ({ ...n, [roomIdx]: '' }));
@@ -195,6 +182,40 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     });
   }
 
+  // Kamar TL / driver (tanpa bayar). Kalau orangnya sudah ada di section "TL & Tim", dia yang dipindah
+  // ke kamar baru; kalau belum: TL = nama TL yang di-assign ke trip, driver = "Driver" (bisa diganti).
+  function addCrewRoom(kind) {
+    const isDriver = kind === 'driver';
+    const role = isDriver ? 'Driver' : 'Tour Leader';
+    update((rs) => {
+      const sameRole = (m) => (isDriver ? /driver|supir|sopir/i : /tour leader|\btl\b|muthaw/i).test(m.role || '');
+      const present = new Set(rs.flatMap((r) => r.members.map((m) => String(m.name || '').trim().toLowerCase())));
+      let member = null;
+      const si = rs.findIndex((r) => r.room_type === CREW_ROOM_TYPE && r.members.some((m) => isCrewMember(m) && sameRole(m)));
+      if (si >= 0) {
+        const mi = rs[si].members.findIndex((m) => isCrewMember(m) && sameRole(m));
+        [member] = rs[si].members.splice(mi, 1);
+        if (rs[si].members.length === 0) rs.splice(si, 1);
+      }
+      if (!member) {
+        const tl = !isDriver && assignedTl?.name && !present.has(assignedTl.name.trim().toLowerCase()) ? assignedTl : null;
+        let name = tl?.name || role;
+        for (let n = 2; !tl && present.has(name.toLowerCase()); n++) name = `${role} ${n}`;
+        member = { passenger_id: null, name, gender: normalizeGender({ gender: tl?.gender }), manual: true, is_crew: true, role };
+      }
+      rs.push({
+        key: `crew-${Date.now()}`, room_type: 'single', label: isDriver ? 'Driver' : 'TL',
+        is_family: false, is_crew: true, members: [member],
+      });
+      return rs;
+    });
+    showMsg(`Kamar ${isDriver ? 'driver' : 'TL'} ditambahkan di paling bawah. Cek nama & tipe kamarnya, lalu klik Simpan Final Roomlist.`);
+  }
+
+  function setMemberName(roomIdx, memberIdx, name) {
+    update((rs) => { rs[roomIdx].members[memberIdx].name = name; return rs; });
+  }
+
   function removeRoom(roomIdx) {
     update((rs) => { rs.splice(roomIdx, 1); return rs; });
   }
@@ -204,12 +225,22 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
   }
 
   function regenerate() {
-    setRooms(autoToEditable(activePassengers, customers, custMap));
+    // Kamar TL/driver dipertahankan; TL/driver yang tadinya sekamar dgn peserta masuk section "TL & Tim".
+    setRooms((prev) => {
+      const crewRooms = prev.filter(isCrewRoom);
+      const strays = prev.filter((r) => !isCrewRoom(r)).flatMap((r) => r.members.filter(isCrewMember));
+      return [
+        ...autoToEditable(passengers, customers, custMap),
+        ...crewRooms,
+        ...(strays.length ? [{ key: `crew-${Date.now()}`, room_type: CREW_ROOM_TYPE, label: 'TL & Tim', is_family: false, is_crew: true, members: strays }] : []),
+      ];
+    });
     setIsFinal(false);
-    showMsg('Disusun ulang otomatis dari master trip');
+    showMsg('Disusun ulang otomatis dari master trip. Kamar TL/driver tetap ada.');
   }
 
   function handleSaveFinal() {
+    if (rooms.some((r) => r.members.some((m) => !String(m.name || '').trim()))) { showMsg('Ada nama TL/driver yang masih kosong', 'error'); return; }
     startTransition(async () => {
       const payload = rooms.map((r, i) => ({
         room_no: i + 1,
@@ -226,6 +257,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
       if (res.error) { showMsg(res.error, 'error'); return; }
       setIsFinal(true);
       setSavedAt(res.saved_at);
+      setDropped([]);
       showMsg('✅ Final Roomlist tersimpan!');
       router.refresh();
     });
@@ -237,7 +269,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
       if (res.error) { showMsg(res.error, 'error'); return; }
       setIsFinal(false);
       setSavedAt(null);
-      showMsg('Final roomlist dibuka lagi — silakan edit');
+      showMsg('Final roomlist dibuka lagi. Selesai edit, klik Simpan Final lagi supaya susunannya tidak hilang.');
     });
   }
 
@@ -262,7 +294,10 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
     }
   }
 
-  const totalPax = rooms.reduce((s, r) => s + r.members.length, 0);
+  const allMembers = rooms.flatMap((r) => r.members);
+  const totalCrew = allMembers.filter(isCrewMember).length;
+  const totalPax = allMembers.length - totalCrew;
+  const crewRoomCount = rooms.filter(isCrewRoom).length;
   const problemRooms = rooms.map((r) => roomWarning(r)).filter((w) => w && w.level !== 'info').length;
 
   return (
@@ -284,6 +319,12 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
           <button onClick={downloadRoomlistExcel} className="text-[11px] font-semibold px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded">
             📥 Download Excel
           </button>
+          <button onClick={() => addCrewRoom('tl')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+            + Kamar TL
+          </button>
+          <button onClick={() => addCrewRoom('driver')} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+            + Kamar Driver
+          </button>
           {isFinal ? (
             <button onClick={handleUnlock} disabled={pending} className="text-[11px] font-semibold px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded">
               ✏️ Edit Lagi
@@ -302,14 +343,37 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
         </div>
       )}
 
+      {dropped.length > 0 && (
+        <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+          <p className="font-bold">{dropped.length} peserta otomatis dikeluarkan dari roomlist:</p>
+          <ul className="mt-1 space-y-0.5">
+            {dropped.map((d) => <li key={d.passenger_id}>• {d.name} ({d.reason}), tadinya Room {d.room_no}</li>)}
+          </ul>
+          <p className="mt-1">Data pesertanya tetap ada di master trip. Cek teman sekamarnya, lalu klik Simpan Final Roomlist.</p>
+        </div>
+      )}
+
       {/* SUMMARY */}
       <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2 text-[11px] font-semibold">
-        <span className="px-2 py-1 bg-white border border-slate-200 rounded">Total Rooms: {rooms.length}</span>
-        <span className="px-2 py-1 bg-white border border-slate-200 rounded">Total Pax: {totalPax}</span>
+        <span className="px-2 py-1 bg-white border border-slate-200 rounded">Kamar peserta: {rooms.length - crewRoomCount}</span>
+        <span className="px-2 py-1 bg-white border border-slate-200 rounded">Peserta: {totalPax}</span>
+        {(crewRoomCount > 0 || totalCrew > 0) && (
+          <span className="px-2 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded">Kamar TL/driver: {crewRoomCount} ({totalCrew} orang, tidak dihitung peserta)</span>
+        )}
+        <span className="px-2 py-1 bg-white border border-slate-200 rounded">Total kamar: {rooms.length}</span>
         {problemRooms > 0 && (
           <span className="px-2 py-1 bg-red-100 text-red-700 border border-red-200 rounded">🔔 {problemRooms} kamar perlu perhatian</span>
         )}
       </div>
+
+      {hidden.length > 0 && (
+        <details className="px-5 py-2 border-b border-slate-200 text-[11px] text-slate-600">
+          <summary className="cursor-pointer font-semibold">{hidden.length} peserta tidak ditampilkan (batal, pindah trip, visa ditolak)</summary>
+          <ul className="mt-1 space-y-0.5">
+            {hidden.map((h) => <li key={h.id}>• {h.name}: {h.reason}</li>)}
+          </ul>
+        </details>
+      )}
 
       {/* ROOM CARDS */}
       <div className="p-5">
@@ -317,35 +381,36 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
           {rooms.map((r, roomIdx) => {
             const warn = roomWarning(r);
             const cap = ROOM_CAPACITY[r.room_type] || 0;
+            const crewRoom = !!r.is_crew && isCrewRoom(r); // peserta yang dipindah ke sini = jadi kamar biasa
             return (
               <div key={r.key} className={`border rounded-lg p-3 ${
                 warn?.level === 'error' ? 'border-red-400 bg-red-50' :
                 warn?.level === 'warn' ? 'border-amber-300 bg-amber-50/50' :
+                crewRoom ? 'border-indigo-200 bg-indigo-50/40' :
                 r.is_family ? 'border-pink-200 bg-pink-50/40' : 'border-slate-200 bg-slate-50/50'
               }`}>
                 <div className="flex items-center justify-between gap-1 mb-2">
-                  <span className="text-[11px] font-bold text-slate-600 shrink-0">{r.is_crew ? '🧑‍✈️ TL & Tim' : `Room ${roomIdx + 1}`}</span>
-                  {r.is_crew ? (
+                  <span className="text-[11px] font-bold text-slate-600 shrink-0">{crewRoom ? `🧑‍✈️ Room ${roomIdx + 1}` : `Room ${roomIdx + 1}`}</span>
+                  <select
+                    value={r.room_type}
+                    disabled={isFinal}
+                    onChange={(e) => setRoomField(roomIdx, 'room_type', e.target.value)}
+                    className="text-[10px] border border-slate-300 rounded px-1 py-0.5"
+                  >
+                    {(crewRoom || r.room_type === CREW_ROOM_TYPE) && <option value={CREW_ROOM_TYPE}>Belum pilih tipe</option>}
+                    {ROOM_TYPES.map((rt) => <option key={rt.key} value={rt.key}>{rt.label} ({rt.capacity})</option>)}
+                  </select>
+                  {crewRoom ? (
                     <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 shrink-0">tanpa bayar</span>
                   ) : (
-                    <>
-                      <select
-                        value={r.room_type}
-                        disabled={isFinal}
-                        onChange={(e) => setRoomField(roomIdx, 'room_type', e.target.value)}
-                        className="text-[10px] border border-slate-300 rounded px-1 py-0.5"
-                      >
-                        {ROOM_TYPES.map((rt) => <option key={rt.key} value={rt.key}>{rt.label} ({rt.capacity})</option>)}
-                      </select>
-                      <label className="flex items-center gap-1 text-[9px] font-bold text-pink-600 cursor-pointer shrink-0">
-                        <input autoComplete="off" type="checkbox" checked={r.is_family} disabled={isFinal}
-                          onChange={(e) => setRoomField(roomIdx, 'is_family', e.target.checked)} />
-                        FAM
-                      </label>
-                    </>
+                    <label className="flex items-center gap-1 text-[9px] font-bold text-pink-600 cursor-pointer shrink-0">
+                      <input autoComplete="off" type="checkbox" checked={r.is_family} disabled={isFinal}
+                        onChange={(e) => setRoomField(roomIdx, 'is_family', e.target.checked)} />
+                      FAM
+                    </label>
                   )}
-                  {r.members.length === 0 && !isFinal && (
-                    <button onClick={() => removeRoom(roomIdx)} className="text-red-500 text-xs font-bold" title="Hapus room kosong">✕</button>
+                  {(r.members.length === 0 || crewRoom) && !isFinal && (
+                    <button onClick={() => removeRoom(roomIdx)} className="text-red-500 text-xs font-bold" title={crewRoom ? 'Hapus kamar TL/driver' : 'Hapus room kosong'}>✕</button>
                   )}
                 </div>
                 <input autoComplete="off"
@@ -359,11 +424,17 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
                   {r.members.map((m, mi) => (
                     <li key={mi} className="flex items-center gap-1 bg-white border border-slate-200 rounded px-2 py-1">
                       <span className="text-[11px] text-slate-800 truncate flex-1">
-                        {m.name}
+                        {m.is_crew && isCrewMember(m) && !isFinal ? (
+                          <input autoComplete="off" value={m.name} onChange={(e) => setMemberName(roomIdx, mi, e.target.value)}
+                            aria-label="Nama TL/driver" className="w-24 border-b border-dashed border-slate-300 bg-transparent focus:outline-none" />
+                        ) : m.name}
                         {m.gender && m.gender !== '?' && <span className="ml-1 text-[9px] text-slate-400">({m.gender === 'M' ? 'L' : 'P'})</span>}
                         {m.is_crew && <span className="ml-1 text-[8px] px-1 bg-indigo-100 text-indigo-700 rounded font-bold">{(m.role || 'TL').toUpperCase()}</span>}
                         {m.manual && !m.is_crew && <span className="ml-1 text-[8px] px-1 bg-indigo-100 text-indigo-600 rounded font-bold">MANUAL</span>}
                         {m.noBed && <span className="ml-1 text-[8px] px-1 bg-amber-100 text-amber-700 rounded font-bold">{m.ageType === 'infant' ? 'INFANT' : 'NO BED'}</span>}
+                        {!isCrewMember(m) && roomlistPaxFlag(paxById.get(String(m.passenger_id))) && (
+                          <span className="ml-1 text-[8px] px-1 bg-red-100 text-red-700 rounded font-bold">{roomlistPaxFlag(paxById.get(String(m.passenger_id)))}</span>
+                        )}
                       </span>
                       {!isFinal && (
                         <>
@@ -399,7 +470,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
                       value={newNames[roomIdx] || ''}
                       onChange={(e) => setNewNames((n) => ({ ...n, [roomIdx]: e.target.value }))}
                       onKeyDown={(e) => e.key === 'Enter' && addManual(roomIdx)}
-                      placeholder="+ Tambah orang (TL/driver…)"
+                      placeholder={crewRoom ? '+ Tambah nama TL/driver' : '+ Tambah orang (TL/driver…)'}
                       className="flex-1 text-[10px] border border-dashed border-slate-300 rounded px-2 py-1"
                     />
                     <button onClick={() => addManual(roomIdx)} className="text-[10px] px-2 bg-slate-200 hover:bg-slate-300 rounded font-bold">+</button>
@@ -419,7 +490,7 @@ export default function RoomlistPanel({ trip, passengers = [], customers = [], c
               onClick={() => addRoom('double')}
               className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-slate-400 hover:text-slate-600 hover:border-slate-400 text-sm font-semibold"
             >
-              + Tambah Room (extra / TL / driver)
+              + Tambah Room (extra)
             </button>
           )}
         </div>

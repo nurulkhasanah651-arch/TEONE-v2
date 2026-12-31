@@ -5,6 +5,7 @@
 // kalau belum ada → auto-generate dari room type + gender + family.
 import { useMemo, useState } from 'react';
 import { generateRoomlist, normalizeGender } from '@/lib/utils/roomlist';
+import { savedCrewRooms } from '@/lib/utils/roomlist-members';
 import { calcAge } from '@/lib/utils/format';
 import RoomlistDownloadButton from '@/components/common/RoomlistDownloadButton';
 import RoomlistExcelButton from '@/components/common/RoomlistExcelButton';
@@ -37,10 +38,11 @@ export default function TLManifestRoomlist({ trip, passengers = [], customerMap 
   const [tab, setTab] = useState('manifest');
 
   // Roomlist SAMA dengan proyeksi income ops: selalu generateRoomlist (auto live),
-  // tidak lagi memakai final_roomlist tersimpan yang bisa basi.
+  // tidak lagi memakai final_roomlist tersimpan yang bisa basi. Kamar TL/driver memang hanya ada
+  // di final_roomlist, jadi ditempel di belakang.
   const rooms = useMemo(() => {
     const customers = Object.values(customerMap);
-    return generateRoomlist(passengers, customers).map((r) => ({
+    const paxRooms = generateRoomlist(passengers, customers).map((r) => ({
       room_no: r.room_no,
       room_type: r.room_type,
       label: r.label,
@@ -48,7 +50,8 @@ export default function TLManifestRoomlist({ trip, passengers = [], customerMap 
       members: (r.pax || []).map((p) => tlMemberDetail(customerMap[p.customer_id] || {}, p)),
       note: r.needs_upgrade ? r.upgrade_note : '',
     }));
-  }, [passengers, customerMap]);
+    return [...paxRooms, ...savedCrewRooms(trip, paxRooms.length)];
+  }, [passengers, customerMap, trip]);
 
   const isSavedFinal = false;
 
